@@ -1,0 +1,148 @@
+{
+  "schema_version": "1.0",
+  "title": "合成示例：来源约束的关系示意",
+  "description": "仅演示实体、关系、包含层级与证据映射；不是平台正式案例或真实生物机制。",
+  "canvas": {
+    "width": 1200,
+    "height": 700,
+    "background": "#FFFFFF",
+    "font_family": "Noto Sans CJK SC, Arial, DejaVu Sans, sans-serif",
+    "font_size": 18
+  },
+  "layout": {
+    "mode": "layered",
+    "direction": "LR",
+    "margin": 70,
+    "node_gap": 48
+  },
+  "export": {
+    "width_mm": 180,
+    "dpi": 300,
+    "color_mode": "RGB"
+  },
+  "sources": [
+    {
+      "id": "S1",
+      "path": "example_material.txt",
+      "kind": "synthetic_example",
+      "citation": "本 Skill 附带的合成示例材料"
+    }
+  ],
+  "evidence": [
+    {
+      "id": "E1",
+      "source_id": "S1",
+      "locator": "第2段第1句",
+      "quote": "配体 L 激活受体 R。"
+    },
+    {
+      "id": "E2",
+      "source_id": "S1",
+      "locator": "第2段第2句",
+      "quote": "受体 R 与接头蛋白 A 组成复合体 C。"
+    },
+    {
+      "id": "E3",
+      "source_id": "S1",
+      "locator": "第2段第3句",
+      "quote": "受体 R 激活激酶 K。"
+    },
+    {
+      "id": "E4",
+      "source_id": "S1",
+      "locator": "第2段第4句",
+      "quote": "激酶 K 抑制效应蛋白 E。"
+    }
+  ],
+  "entities": [
+    {
+      "id": "L",
+      "label": "配体 L",
+      "kind": "stimulus",
+      "layer": 0,
+      "order": 0,
+      "evidence_ids": ["E1"]
+    },
+    {
+      "id": "R",
+      "label": "受体 R",
+      "kind": "receptor",
+      "layer": 1,
+      "order": 0,
+      "evidence_ids": ["E1", "E2", "E3"]
+    },
+    {
+      "id": "A",
+      "label": "接头蛋白 A",
+      "kind": "protein",
+      "layer": 1,
+      "order": 1,
+      "evidence_ids": ["E2"]
+    },
+    {
+      "id": "K",
+      "label": "激酶 K",
+      "kind": "protein",
+      "layer": 2,
+      "order": 0,
+      "evidence_ids": ["E3", "E4"]
+    },
+    {
+      "id": "E",
+      "label": "效应蛋白 E",
+      "kind": "outcome",
+      "layer": 3,
+      "order": 0,
+      "evidence_ids": ["E4"]
+    }
+  ],
+  "groups": [
+    {
+      "id": "C",
+      "label": "复合体 C（包含 R 与 A）",
+      "member_ids": ["R", "A"],
+      "evidence_ids": ["E2"]
+    }
+  ],
+  "relations": [
+    {
+      "id": "R1",
+      "source": "L",
+      "target": "R",
+      "type": "activates",
+      "label": "激活",
+      "status": "supported",
+      "evidence_ids": ["E1"]
+    },
+    {
+      "id": "R2",
+      "source": "R",
+      "target": "K",
+      "type": "activates",
+      "label": "激活",
+      "status": "supported",
+      "evidence_ids": ["E3"]
+    },
+    {
+      "id": "R3",
+      "source": "K",
+      "target": "E",
+      "type": "inhibits",
+      "label": "抑制",
+      "status": "supported",
+      "evidence_ids": ["E4"]
+    }
+  ],
+  "legend": {
+    "show": true,
+    "title": "关系图例"
+  },
+  "annotations": [
+    {
+      "id": "N1",
+      "text": "合成示例；非真实生物机制。",
+      "position": "bottom_left"
+    }
+  ],
+  "uncertainties": []
+}
