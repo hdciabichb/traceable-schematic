@@ -1,0 +1,91 @@
+{
+  "schema_version": "1.0",
+  "palette": {
+    "name": "Okabe-Ito-derived semantic palette",
+    "background": "#FFFFFF",
+    "text": "#1A1A1A",
+    "muted": "#666666",
+    "stimulus": "#E69F00",
+    "receptor": "#56B4E9",
+    "protein": "#009E73",
+    "process": "#0072B2",
+    "outcome": "#D55E00",
+    "uncertain": "#CC79A7",
+    "default": "#0072B2"
+  },
+  "relation_styles": {
+    "activates": "solid line, filled arrow, explicit label",
+    "inhibits": "solid line, perpendicular terminal bar, explicit label",
+    "phosphorylates": "solid line, filled arrow, explicit modification label",
+    "transports": "solid line, filled arrow, explicit transport label",
+    "produces": "solid line, filled arrow, explicit product label",
+    "precedes": "solid line, open arrow, explicit sequence label",
+    "binds": "solid undirected line, explicit binding label",
+    "associated_with": "dashed undirected line, explicit association label",
+    "unknown": "dashed line, question mark, unresolved-status label"
+  },
+  "journal_presets": {
+    "nature_single": {
+      "formats": ["svg", "png", "pdf"],
+      "width_mm": 89,
+      "dpi": 600,
+      "color_mode": "RGB",
+      "min_font_pt": 5,
+      "line_width_pt": [0.25, 1.0],
+      "note": "单栏宽约 89 mm；正文最小 5 pt、常用 7 pt。通用起点，须按目标期刊现行指南复核。"
+    },
+    "nature_double": {
+      "formats": ["svg", "png", "pdf"],
+      "width_mm": 183,
+      "dpi": 600,
+      "color_mode": "RGB",
+      "min_font_pt": 5,
+      "line_width_pt": [0.25, 1.0],
+      "note": "双栏宽约 183 mm；科研示意图常用默认宽度。"
+    },
+    "elsevier_half": {
+      "formats": ["svg", "png", "pdf"],
+      "width_mm": 90,
+      "dpi": 500,
+      "color_mode": "RGB",
+      "min_font_pt": 6,
+      "line_width_pt": [0.5, 1.5],
+      "note": "半栏约 90 mm、500 dpi；彩图位图常见下限。"
+    },
+    "print_300": {
+      "formats": ["svg", "png", "pdf", "tiff"],
+      "width_mm": 180,
+      "dpi": 300,
+      "color_mode": "RGB",
+      "min_font_pt": 6,
+      "line_width_pt": [0.5, 1.5],
+      "note": "通用印刷位图密度。"
+    }
+  },
+  "export_presets": {
+    "default": {
+      "formats": ["svg", "png", "pdf"],
+      "width_mm": 180,
+      "dpi": 300,
+      "color_mode": "RGB"
+    },
+    "single_column": {
+      "formats": ["svg", "png", "pdf"],
+      "width_mm": 85,
+      "dpi": 600,
+      "color_mode": "RGB"
+    },
+    "presentation": {
+      "formats": ["svg", "png", "pdf"],
+      "width_mm": 254,
+      "dpi": 150,
+      "color_mode": "RGB"
+    }
+  },
+  "notes": [
+    "这些预设是通用起点，不代表任何期刊的现行要求；优先使用任务契约或目标期刊明确参数。",
+    "颜色不是唯一编码：关系必须同时由端点符号、线型和文字区分。",
+    "字体回退不等于字体合规；导出后须检查实际字体与字形。",
+    "CMYK/ICC 不在确定性导出范围内；有印前要求时须另走专门流程并如实标注。"
+  ]
+}
