@@ -1,0 +1,130 @@
+{
+  "schema_version": "1.0",
+  "sources": [
+    {
+      "id": "T1",
+      "path": "template_material.txt",
+      "kind": "synthetic_template",
+      "citation": "assets/templates/template_material.txt（合成示例）"
+    }
+  ],
+  "evidence": [
+    {
+      "id": "TE1",
+      "source_id": "T1",
+      "locator": "第3行",
+      "quote": "配体结合并激活受体；受体磷酸化激酶；激酶抑制效应蛋白。"
+    },
+    {
+      "id": "TE2",
+      "source_id": "T1",
+      "locator": "第4行",
+      "quote": "样本经前处理后分两支检测（条件 A 与条件 B），两支汇总分析。"
+    },
+    {
+      "id": "TE3",
+      "source_id": "T1",
+      "locator": "第5行",
+      "quote": "探头与信号表构成读出组件，整机包含读出组件与控制单元。"
+    },
+    {
+      "id": "TE4",
+      "source_id": "T1",
+      "locator": "第6行",
+      "quote": "候选分子结合靶点蛋白；靶点蛋白与下游通路关联；下游通路对表型的作用方向尚无定论。"
+    }
+  ],
+  "canvas": {
+    "width": 1100,
+    "height": "auto",
+    "background": "#FFFFFF",
+    "font_family": "Arial, DejaVu Sans, Noto Sans CJK SC, sans-serif",
+    "font_size": 17
+  },
+  "layout": {
+    "mode": "layered",
+    "direction": "LR",
+    "margin": 60,
+    "node_gap": 44
+  },
+  "export": {
+    "width_mm": 180,
+    "dpi": 600,
+    "color_mode": "RGB"
+  },
+  "title": "示例模板：受体→激酶→效应（左到右）",
+  "entities": [
+    {
+      "id": "ligand",
+      "label": "配体",
+      "kind": "stimulus",
+      "layer": 0,
+      "evidence_ids": [
+        "TE1"
+      ]
+    },
+    {
+      "id": "receptor",
+      "label": "受体",
+      "kind": "receptor",
+      "layer": 1,
+      "evidence_ids": [
+        "TE1"
+      ]
+    },
+    {
+      "id": "kinase",
+      "label": "激酶",
+      "kind": "protein",
+      "layer": 2,
+      "evidence_ids": [
+        "TE1"
+      ]
+    },
+    {
+      "id": "effect",
+      "label": "效应蛋白",
+      "kind": "outcome",
+      "layer": 3,
+      "evidence_ids": [
+        "TE1"
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "id": "R1",
+      "source": "ligand",
+      "target": "receptor",
+      "type": "activates",
+      "status": "supported",
+      "evidence_ids": [
+        "TE1"
+      ]
+    },
+    {
+      "id": "R2",
+      "source": "receptor",
+      "target": "kinase",
+      "type": "phosphorylates",
+      "status": "supported",
+      "evidence_ids": [
+        "TE1"
+      ]
+    },
+    {
+      "id": "R3",
+      "source": "kinase",
+      "target": "effect",
+      "type": "inhibits",
+      "status": "supported",
+      "evidence_ids": [
+        "TE1"
+      ]
+    }
+  ],
+  "legend": {
+    "show": true,
+    "title": "图例"
+  }
+}
