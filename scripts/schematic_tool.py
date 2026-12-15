@@ -26,7 +26,7 @@ import warnings
 import zlib
 
 TOOL_NAME = "traceable-schematic"
-TOOL_VERSION = "1.1.0"
+TOOL_VERSION = "2.0.0"
 ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
 TEXT_EXTENSIONS = {".txt", ".md", ".csv", ".tsv", ".json", ".xml", ".html", ".htm"}
 INCOMPLETE_CODES = {
@@ -1243,14 +1243,15 @@ def esc(value):
     return html.escape(str(value), quote=True)
 
 
-def svg_text_lines(x, y, lines, font_size, color, anchor="middle", weight="400", extra=""):
+def svg_text_lines(x, y, lines, font_size, color, anchor="middle", weight="400", extra="", element_id=None):
+    id_attr = f' id="{esc(element_id)}"' if element_id else ""
     spans = []
     line_height = font_size * 1.28
     for index, line in enumerate(lines):
         line_y = y + (index - (len(lines) - 1) / 2) * line_height
         spans.append(f'<tspan x="{x:.2f}" y="{line_y:.2f}">{esc(line)}</tspan>')
     return (
-        f'<text text-anchor="{anchor}" dominant-baseline="central" font-size="{font_size:.2f}" '
+        f'<text{id_attr} text-anchor="{anchor}" dominant-baseline="central" font-size="{font_size:.2f}" '
         f'font-weight="{weight}" fill="{color}" {extra}>' + "".join(spans) + "</text>"
     )
 
@@ -1359,7 +1360,7 @@ def render_svg(spec, layout, incomplete=False):
     output.extend([
         f'<g id="layer-background" inkscape:groupmode="layer" inkscape:label="Background"><rect x="0" y="0" width="{width:g}" height="{height:g}" fill="{background}"/></g>',
         '<g id="layer-title" inkscape:groupmode="layer" inkscape:label="Title">',
-        svg_text_lines(width / 2, 42, wrap_text(spec.get("title", ""), title_font_size, width - 2 * layout["margin"]), title_font_size, text_color, weight="600"),
+        svg_text_lines(width / 2, 42, wrap_text(spec.get("title", ""), title_font_size, width - 2 * layout["margin"]), title_font_size, text_color, weight="600", element_id="figure-caption"),
         "</g>",
         '<g id="layer-groups" inkscape:groupmode="layer" inkscape:label="Containment groups">',
     ])
@@ -1373,7 +1374,7 @@ def render_svg(spec, layout, incomplete=False):
         output.append(f'<g id="group-{esc(group["id"])}" data-evidence="{esc(" ".join(group.get("evidence_ids", [])))}">')
         output.append(f'<title>{esc(group.get("label", group["id"]))}</title>')
         output.append(f'<rect x="{box["x"]:.2f}" y="{box["y"]:.2f}" width="{box["w"]:.2f}" height="{box["h"]:.2f}" rx="8" fill="{mix_with_white(color, 0.94)}" stroke="{color}" stroke-width="{group_line_width:g}" stroke-dasharray="6 4"/>')
-        output.append(svg_text_lines(box["x"] + 12, box["y"] + 16, [group.get("label", group["id"])], 15, text_color, anchor="start", weight="600"))
+        output.append(svg_text_lines(box["x"] + 12, box["y"] + 16, [group.get("label", group["id"])], 15, text_color, anchor="start", weight="600", element_id=f"group-{group['id']}-label"))
         output.append("</g>")
     output.extend(["</g>", '<g id="layer-edges" inkscape:groupmode="layer" inkscape:label="Relationships">'])
     for relation in spec.get("relations", []):
@@ -1400,7 +1401,7 @@ def render_svg(spec, layout, incomplete=False):
         output.append(f'<g id="node-{esc(entity["id"])}" data-label="{esc(entity.get("label", ""))}" data-kind="{esc(entity.get("kind", "default"))}" data-evidence="{esc(" ".join(entity.get("evidence_ids", [])))}">')
         output.append(f'<title>{esc(entity.get("label", entity["id"]))}</title>')
         output.append(f'<rect x="{box["x"]:.2f}" y="{box["y"]:.2f}" width="{box["w"]:.2f}" height="{box["h"]:.2f}" rx="8" fill="{entity.get("fill", mix_with_white(color))}" stroke="{color}" stroke-width="{node_line_width:g}"/>')
-        output.append(svg_text_lines(box["x"] + box["w"] / 2, box["y"] + box["h"] / 2, box["lines"], box["font_size"], text_color, weight="500"))
+        output.append(svg_text_lines(box["x"] + box["w"] / 2, box["y"] + box["h"] / 2, box["lines"], box["font_size"], text_color, weight="500", element_id=f"node-{entity['id']}-label"))
         output.append("</g>")
     output.extend(["</g>", '<g id="layer-edge-labels" inkscape:groupmode="layer" inkscape:label="Relationship labels">'])
     for relation in spec.get("relations", []):
@@ -1413,7 +1414,7 @@ def render_svg(spec, layout, incomplete=False):
         label_height = relation_font_size * 1.7
         output.append(f'<g id="relation-label-{esc(relation["id"])}">')
         output.append(f'<rect x="{x - label_width / 2:.2f}" y="{y - label_height / 2:.2f}" width="{label_width:.2f}" height="{label_height:.2f}" rx="3" fill="{background}"/>')
-        output.append(svg_text_lines(x, y, [label], relation_font_size, relation_visual(relation)["color"], weight="500"))
+        output.append(svg_text_lines(x, y, [label], relation_font_size, relation_visual(relation)["color"], weight="500", element_id=f"relation-{relation['id']}-label"))
         output.append("</g>")
     output.extend(["</g>", '<g id="layer-legend" inkscape:groupmode="layer" inkscape:label="Legend and notes">'])
     model = legend_layout(spec, width, layout["margin"], height - legend_height(spec))
@@ -2379,6 +2380,237 @@ def fill_contract(contract, capabilities):
     return values, mapping, missing, "json_schema"
 
 
+def brief_command(args):
+    """Inventory the work order and materials; locate literal terms in real PDFs."""
+    root = Path(args.input or "/input")
+    report = {"schema_version": "1.0", "input": str(root), "materials": [], "locate": {}, "notes": []}
+    case_path = root / "case.json"
+    if case_path.is_file():
+        case = load_json(case_path)
+        report["case"] = {"case_id": case.get("case_id"), "task": case.get("task", "")}
+        contract = case.get("output_contract")
+        if isinstance(contract, dict) and isinstance(contract.get("properties"), dict):
+            report["contract"] = {
+                "kind": "json_schema",
+                "properties": list(contract["properties"].keys()),
+                "required": contract.get("required", []),
+                "types": {k: (v.get("type") if isinstance(v, dict) else None) for k, v in contract["properties"].items()},
+            }
+        elif isinstance(contract, dict):
+            report["contract"] = {"kind": "object", "fields": list(contract.keys())}
+        elif isinstance(contract, list):
+            report["contract"] = {"kind": "list", "fields": list(contract)}
+        else:
+            report["contract"] = {"kind": "unknown"}
+    else:
+        report["case"] = None
+        report["notes"].append("未找到 case.json：路径可能不同，以实际挂载为准。")
+    task_path = root / "task.md"
+    if task_path.is_file():
+        text = task_path.read_text(encoding="utf-8", errors="replace")
+        report["task_md"] = {"chars": len(text), "requirements": scan_task_requirements(text)}
+        report["task_md_excerpt"] = text[:1200]
+    else:
+        report["task_md"] = None
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.name in {"case.json", "task.md"}:
+            continue
+        entry = {"path": str(path.relative_to(root)), "bytes": path.stat().st_size, "sha256": file_hash(path)}
+        suffix = path.suffix.lower()
+        if suffix == ".pdf":
+            entry["kind"] = "pdf"
+            text, method = read_source_text(path)
+            entry["text_extraction"] = method
+            try:
+                import fitz
+                with fitz.open(str(path)) as doc:
+                    entry["pages"] = len(doc)
+            except Exception:
+                entry["pages"] = None
+            entry["text_chars"] = len(text) if text else 0
+        elif suffix in {".csv", ".tsv"}:
+            entry["kind"] = "table"
+            try:
+                import csv as _csv
+                with path.open(encoding="utf-8-sig", newline="") as handle:
+                    reader = _csv.reader(handle, delimiter="\t" if suffix == ".tsv" else ",")
+                    rows = list(reader)
+                entry["header"] = rows[0] if rows else []
+                entry["rows"] = max(0, len(rows) - 1)
+            except Exception as exc:
+                entry["error"] = str(exc)[:200]
+        elif suffix == ".svg":
+            entry["kind"] = "editable_svg"
+            try:
+                tree = __import__("xml.etree.ElementTree", fromlist=["ElementTree"]).parse(str(path))
+                root_el = tree.getroot()
+                ids, texts, marks = [], 0, []
+                for node in root_el.iter():
+                    if node.get("id"):
+                        ids.append(node.get("id"))
+                    tag = node.tag.split("}")[-1]
+                    if tag == "text":
+                        texts += 1
+                    for key in ("marker-start", "marker-end"):
+                        if node.get(key):
+                            marks.append(node.get(key))
+                entry["viewBox"] = root_el.get("viewBox")
+                entry["ids"] = len(ids)
+                entry["duplicate_ids"] = sorted({i for i in ids if ids.count(i) > 1})
+                entry["texts"] = texts
+                entry["marker_refs"] = len(marks)
+            except Exception as exc:
+                entry["error"] = str(exc)[:200]
+        elif suffix in {".png", ".jpg", ".jpeg", ".tif", ".tiff"}:
+            entry["kind"] = "raster"
+            try:
+                from PIL import Image
+                with Image.open(path) as image:
+                    entry["size"] = list(image.size)
+                    entry["dpi"] = [round(float(v), 2) for v in image.info.get("dpi", [])]
+            except Exception:
+                pass
+        elif suffix in {".txt", ".md", ".json", ".xml", ".html"}:
+            entry["kind"] = "text"
+            entry["text_chars"] = len(path.read_text(encoding="utf-8", errors="replace"))
+            if suffix == ".json":
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                    entry["json_keys"] = list(data.keys())[:30] if isinstance(data, dict) else f"list[{len(data)}]"
+                except Exception:
+                    pass
+        else:
+            entry["kind"] = "other"
+        report["materials"].append(entry)
+    terms = list(args.find or [])
+    if terms:
+        for path in sorted(root.rglob("*.pdf")):
+            hits = locate_pdf_terms(path, terms)
+            report["locate"][str(path.relative_to(root))] = hits
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    write_json(out, report)
+    print(json.dumps({
+        "case_id": (report.get("case") or {}).get("case_id"),
+        "contract_fields": (report.get("contract") or {}).get("properties") or (report.get("contract") or {}).get("fields"),
+        "materials": [(m["path"], m["kind"]) for m in report["materials"]],
+        "locate_terms": {term: sum(v["total"] for v in terms_map.values()) for term, terms_map in _transpose(report["locate"]).items()} if terms else {},
+        "out": str(out),
+    }, ensure_ascii=False))
+    return 0
+
+
+def _transpose(locate):
+    terms = {}
+    for hits in locate.values():
+        for term, info in hits.get("terms", {}).items():
+            terms.setdefault(term, {})[hits.get("file", "")] = info
+    return terms
+
+
+def locate_pdf_terms(path, terms):
+    """Literal term search in a real PDF: page number, word boxes, line context."""
+    result = {"file": Path(path).name, "terms": {}}
+    try:
+        import fitz
+    except Exception:
+        result["error"] = "pymupdf_unavailable"
+        return result
+    patterns = {}
+    for term in terms:
+        literal = re.escape(re.sub(r"\s+", " ", term.strip()))
+        left = r"(?<![A-Za-z0-9])" if term[:1].isascii() and term[:1].isalnum() else ""
+        right = r"(?![A-Za-z0-9])" if term[-1:].isascii() and term[-1:].isalnum() else ""
+        patterns[term] = re.compile(left + literal + right, re.IGNORECASE)
+        result["terms"][term] = {"total": 0, "hits": []}
+    try:
+        with fitz.open(str(path)) as doc:
+            result["pages"] = len(doc)
+            for page in doc:
+                words = page.get_text("words")
+                lines = {}
+                for word in words:
+                    lines.setdefault((word[5], word[6]), []).append(word)
+                for _, group in sorted(lines.items()):
+                    group = sorted(group, key=lambda w: w[0])
+                    line = " ".join(w[4] for w in group)
+                    spans, cursor = [], 0
+                    for word in group:
+                        spans.append((cursor, cursor + len(word[4]), word))
+                        cursor += len(word[4]) + 1
+                    for term, pattern in patterns.items():
+                        for hit in pattern.finditer(line):
+                            entry = result["terms"][term]
+                            entry["total"] += 1
+                            if len(entry["hits"]) >= 12:
+                                continue
+                            box = fitz.Rect()
+                            for left, right, word in spans:
+                                if left < hit.end() and right > hit.start():
+                                    box |= fitz.Rect(word[:4])
+                            entry["hits"].append({
+                                "page": page.number + 1,
+                                "box_pt": [round(v, 1) for v in (box.x0, box.y0, box.x1, box.y1)],
+                                "context": re.sub(r"\s+", " ", line[max(0, hit.start() - 70):hit.end() + 110]),
+                            })
+    except Exception as exc:
+        result["error"] = f"{type(exc).__name__}: {exc}"[:200]
+    return result
+
+
+def inspect_artifact(path):
+    """Structural inspection of a real delivered artifact (not just existence)."""
+    path = Path(path)
+    if not path.is_file() or path.stat().st_size == 0:
+        return {"valid": False, "reason": "missing_or_empty"}
+    suffix = path.suffix.lower()
+    try:
+        if suffix == ".svg":
+            tree = __import__("xml.etree.ElementTree", fromlist=["ElementTree"]).parse(str(path))
+            root = tree.getroot()
+            tags = {}
+            texts = 0
+            shapes = 0
+            for node in root.iter():
+                tag = node.tag.split("}")[-1]
+                tags[tag] = tags.get(tag, 0) + 1
+                if tag == "text":
+                    texts += 1
+                if tag in {"rect", "circle", "ellipse", "line", "polyline", "polygon", "path"}:
+                    shapes += 1
+            return {"valid": texts > 0 and shapes > 0, "texts": texts, "shapes": shapes,
+                    "viewBox": root.get("viewBox"), "tag": root.tag.split("}")[-1]}
+        if suffix == ".pdf":
+            try:
+                import fitz
+                with fitz.open(str(path)) as doc:
+                    pages = len(doc)
+                    first = doc[0]
+                    mm = [round(first.rect.width / 72 * 25.4, 1), round(first.rect.height / 72 * 25.4, 1)]
+                    fonts = sorted({f[3] for f in first.get_fonts()})
+                    chars = len(first.get_text().strip())
+                return {"valid": bool(pages) and path.read_bytes()[:5] == b"%PDF-", "pages": pages,
+                        "page_mm": mm, "fonts": fonts[:6], "first_page_chars": chars}
+            except ImportError:
+                return {"valid": path.read_bytes()[:5] == b"%PDF-", "pages": None}
+        if suffix in {".png", ".tif", ".tiff", ".jpg", ".jpeg"}:
+            from PIL import Image
+            with Image.open(path) as image:
+                image.load()
+                dpi = image.info.get("dpi")
+                return {"valid": True, "format": image.format, "size": list(image.size),
+                        "dpi": [round(float(v), 1) for v in dpi] if dpi else None, "mode": image.mode}
+        if suffix == ".eps":
+            head = path.read_bytes()[:40]
+            return {"valid": head.startswith(b"%!PS-Adobe"), "header": head[:24].decode("ascii", "replace")}
+        if suffix == ".json":
+            data = load_json(path)
+            return {"valid": True, "keys": list(data.keys())[:15] if isinstance(data, dict) else f"list[{len(data)}]"}
+        return {"valid": True}
+    except Exception as exc:
+        return {"valid": False, "reason": f"{type(exc).__name__}: {exc}"[:200]}
+
+
 def finalize_command(args):
     case = load_json(args.case)
     if "case_id" not in case or "output_contract" not in case:
@@ -2451,6 +2683,52 @@ def finalize_command(args):
         "verdict": "conformant" if not missing else "partial",
         "note": "逐值保留 case_id 与契约字段；未知值写 null 并在 unfilled_required 中列出，不编造路径或内容。",
     }
+
+    inspections = {}
+    for artifact in manifest.get("artifacts", []):
+        artifact_path = out_dir / artifact["path"]
+        inspections[artifact["path"]] = inspect_artifact(artifact_path)
+    contract_report["artifact_inspection"] = inspections
+    failed_artifacts = [name for name, info in inspections.items() if not info.get("valid")]
+    if failed_artifacts:
+        contract_report["verdict"] = "partial"
+    evidence_checks = audit.get("evidence_audit", [])
+    quote_summary = {
+        "total": len(evidence_checks),
+        "verified": sum(1 for item in evidence_checks if item.get("quote_check") == "verified"),
+        "mismatch": sum(1 for item in evidence_checks if item.get("quote_check") == "mismatch"),
+        "not_checked": sum(1 for item in evidence_checks if item.get("quote_check") == "not_checked"),
+    }
+    warnings = audit.get("warnings", [])
+    compliance_checks = [
+        {"id": "contract_fields", "method": "按 output_contract 逐字段填入实际产物路径",
+         "observed": f"必填未填 {len(missing)} 项", "status": "pass" if not missing else "review"},
+        {"id": "artifact_structure", "method": "实际解析产物结构（SVG 文本+图元、PDF 页数/字体、位图解码）",
+         "observed": f"{len(inspections) - len(failed_artifacts)}/{len(inspections)} 通过", "status": "pass" if not failed_artifacts else "review"},
+        {"id": "parameter_match", "method": "任务文字识别出的参数与导出参数逐项比对",
+         "observed": parameter_checks, "status": "pass" if all(c["status"] == "pass" for c in parameter_checks) else "review"},
+        {"id": "evidence_quotes", "method": "引文规范化后与来源连续子串核对",
+         "observed": quote_summary, "status": "pass" if quote_summary["mismatch"] == 0 else "review"},
+        {"id": "relation_symbols", "method": "SVG 中有向关系是否都带显式箭头/抑制符", "observed": audit.get("svg_symbol_check", {}),
+         "status": "pass" if audit.get("svg_symbol_check", {}).get("valid", True) else "review"},
+        {"id": "layout_warnings", "method": "校验器告警（如连线交叉、留白、印刷字号）", "observed": [w.get("code") for w in warnings],
+         "status": "pass" if not warnings else "informational"},
+        {"id": "render_review", "method": "查看真实 PNG/PDF 预览并对照原材料",
+         "observed": "需人工或 Agent 目视确认（脚本不替代）", "status": "manual"},
+    ]
+    exceptions = []
+    if missing:
+        exceptions.append({"id": "unfilled_contract_fields", "detail": f"未填充的必填字段：{', '.join(missing)}"})
+    if failed_artifacts:
+        exceptions.append({"id": "artifact_invalid", "detail": f"结构检查未通过：{', '.join(failed_artifacts)}"})
+    for failure in manifest.get("export_failures", []):
+        exceptions.append({"id": f"export_failed_{failure.get('format')}", "detail": str(failure.get("error"))[:200]})
+    for warning in warnings[:8]:
+        exceptions.append({"id": warning.get("code"), "detail": str(warning.get("message"))[:200]})
+    for item in uncertainties[:8]:
+        exceptions.append({"id": "uncertainty", "detail": str(item)[:200]})
+    contract_report["compliance_checks"] = compliance_checks
+    contract_report["exceptions"] = exceptions
     write_json(out_dir / f"{args.basename}.contract_check.json", contract_report)
     if contract_report["verdict"] != "conformant":
         result.setdefault("uncertainties", []).append(
@@ -2459,14 +2737,25 @@ def finalize_command(args):
         raise ToolError("契约保留检查失败：case_id 被改写。")
     if "output_contract" in result and result["output_contract"] != contract:
         raise ToolError("契约保留检查失败：output_contract 被改写。")
+    if allows_extra:
+        result["content_map"] = {
+            field: {"value": mapping.get(field, {}).get("value"), "filled_from": mapping.get(field, {}).get("filled_from")}
+            for field in (contract.get("properties", {}) if isinstance(contract, dict) else {})
+        }
+        result["compliance_checks"] = compliance_checks
+        result["exceptions"] = exceptions
     result_path = out_dir / "result.json"
-    write_json(result_path, result)
+    temp_path = out_dir / f".result.json.tmp-{os.getpid()}"
+    write_json(temp_path, result)
+    json.loads(temp_path.read_text(encoding="utf-8"))
+    os.replace(temp_path, result_path)
     print(json.dumps({
         "status": status,
         "result": str(result_path),
         "output_contract_preserved": True,
         "contract_verdict": contract_report["verdict"],
         "unfilled_required": missing,
+        "artifact_failures": failed_artifacts,
         "parameter_mismatches": [check for check in parameter_checks if check["status"] != "pass"],
     }, ensure_ascii=False))
     return 0
@@ -2545,6 +2834,11 @@ def build_parser():
     finalize.add_argument("--task")
     finalize.add_argument("--status", default="complete", choices=["complete", "complete_with_uncertainties", "partial"])
     finalize.set_defaults(function=finalize_command)
+    brief = subparsers.add_parser("brief", help="清点工作单与材料，在真实 PDF 中定位术语/图号")
+    brief.add_argument("--input", help="输入目录，默认 /input")
+    brief.add_argument("--find", action="append", default=[], help="要在 PDF 中定位的字面术语，可重复")
+    brief.add_argument("--out", required=True)
+    brief.set_defaults(function=brief_command)
     preflight = subparsers.add_parser("preflight", help="检查可用导出后端、PDF 工具和字体")
     preflight.add_argument("--resources")
     preflight.add_argument("--out")
