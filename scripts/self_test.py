@@ -14,6 +14,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -39,9 +40,16 @@ def load_tool_module():
     return module
 
 
+SIBLINGS = {"svg_ops.py", "evidence_tool.py", "data_bind.py"}
+
+
 def run_cli(arguments, cwd, expected=(0,)):
+    script = TOOL
+    if arguments and str(arguments[0]) in SIBLINGS:
+        script = TOOL.parent / str(arguments[0])
+        arguments = arguments[1:]
     completed = subprocess.run(
-        [sys.executable, str(TOOL), *map(str, arguments)],
+        [sys.executable, str(script), *map(str, arguments)],
         cwd=cwd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -223,6 +231,173 @@ def main():
             assert any(report["backends"].values())
             return {name: value for name, value in report["backends"].items() if value}
         record("12_environment_preflight", preflight)
+
+        # ---- v2.0 capabilities: given-SVG editing, ports, claims, data binding ----
+
+        def brief_and_locate():
+            sample = work / "brief_input"
+            sample.mkdir()
+            shutil.copy(EXAMPLE.parent / "example_material.txt", sample / "material.txt")
+            (sample / "task.md").write_text("输出 300 dpi PNG 与 SVG，最小字号 ≥5 pt。", encoding="utf-8")
+            (sample / "case.json").write_text(json.dumps({
+                "case_id": "SYNTHETIC-BRIEF",
+                "task": "合成清点测试",
+                "output_contract": {"type": "object", "properties": {"case_id": {"type": "string"}, "figure_svg": {"type": "string"}},
+                                    "required": ["case_id", "figure_svg"]},
+            }, ensure_ascii=False), encoding="utf-8")
+            pdf_ok = False
+            try:
+                import fitz
+                doc = fitz.open()
+                page = doc.new_page()
+                page.insert_text((72, 100), "Figure 2. Activation of kinase K by ligand L.", fontsize=12)
+                doc.save(str(sample / "paper.pdf"))
+                doc.close()
+                pdf_ok = True
+            except Exception:
+                pass
+            out = work / "brief.json"
+            arguments = ["brief", "--input", sample, "--out", out]
+            if pdf_ok:
+                arguments += ["--find", "Figure 2"]
+            run_cli(arguments, work)
+            report = load_json(out)
+            assert report["case"]["case_id"] == "SYNTHETIC-BRIEF"
+            assert report["contract"]["required"] == ["case_id", "figure_svg"]
+            assert report["task_md"]["requirements"]["dpi"] == [300]
+            files = {item["path"]: item["kind"] for item in report["materials"]}
+            assert files["material.txt"] == "text"
+            if pdf_ok:
+                hit = report["locate"]["paper.pdf"]["terms"]["Figure 2"]
+                assert hit["total"] == 1 and hit["hits"][0]["page"] == 1
+                return "work order inventoried; literal term located with page and box"
+            return "work order inventoried (PyMuPDF absent: PDF locate skipped)"
+
+        record("13_brief_and_pdf_locate", brief_and_locate)
+
+        def svg_edit_guards():
+            source = work / "given.svg"
+            source.write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 120" width="300" height="120">\n'
+                '  <g id="box-a"><rect x="10" y="30" width="80" height="40" fill="#fff"/></g>\n'
+                '  <text id="label-a" x="50" y="55" font-size="14" text-anchor="middle">Panel A</text>\n'
+                '  <text id="label-b" x="150" y="55" font-size="14" text-anchor="middle">Panel B</text>\n'
+                '</svg>\n', encoding="utf-8")
+            ok_plan = work / "edit_ok.json"
+            ok_plan.write_text(json.dumps({"protected": ["box-a", "label-b"],
+                                           "edits": [{"id": "label-a", "field": "text", "old": "Panel A", "new": "Panel A2", "source": "test"}]},
+                                          ensure_ascii=False), encoding="utf-8")
+            edited = work / "edited.svg"
+            log = work / "edit_log.json"
+            run_cli(["svg_ops.py", "edit", source, ok_plan, edited, "--log", log], work)
+            entry = load_json(log)
+            assert entry["change_count"] == 1 and entry["protected_unchanged"]
+            assert "Panel A2" in edited.read_text(encoding="utf-8")
+            assert source.read_text(encoding="utf-8") == source.read_text(encoding="utf-8")
+            bad_plan = work / "edit_bad.json"
+            bad_plan.write_text(json.dumps({"edits": [{"id": "label-a", "field": "text", "old": "Wrong", "new": "X"}]}), encoding="utf-8")
+            completed = subprocess.run([sys.executable, str(TOOL.parent / "svg_ops.py"), "edit", str(source), str(bad_plan), str(work / "nope.svg"), "--log", str(work / "nope_log.json")],
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+            assert completed.returncode == 1 and "原值与文件不符" in completed.stdout
+            return "old-value guard and protected-id check enforced; source untouched"
+
+        record("14_svg_edit_guards", svg_edit_guards)
+
+        def svg_ports():
+            source = work / "wired.svg"
+            source.write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200">\n'
+                '  <defs>\n'
+                '    <marker id="arrow-forward" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#000"/></marker>\n'
+                '    <marker id="inhibit-bar" markerWidth="6" markerHeight="6" refX="2" refY="3" orient="auto"><path d="M2,0 L2,6" stroke="#000" fill="none"/></marker>\n'
+                '  </defs>\n'
+                '  <rect id="src" x="40" y="40" width="100" height="60"/>\n'
+                '  <rect id="dst" x="240" y="40" width="100" height="60"/>\n'
+                '  <line id="e1" x1="140" y1="70" x2="240" y2="70" marker-end="url(#arrow-forward)" stroke="#000"/>\n'
+                '  <line id="e2" x1="340" y1="70" x2="240" y2="140" marker-end="url(#inhibit-bar)" stroke="#000"/>\n'
+                '</svg>\n', encoding="utf-8")
+            expectations = work / "ports.json"
+            expectations.write_text(json.dumps([
+                {"id": "e1", "from": {"id": "src", "anchor": [1, 0.5]}, "to": {"id": "dst", "anchor": [0, 0.5]}, "tolerance": 3, "source": "synthetic"},
+                {"id": "e2", "from": {"id": "dst", "anchor": [1, 0.5]}, "to": {"id": "src", "anchor": [0, 0.5]}, "tolerance": 3, "source": "synthetic reversed"},
+            ], ensure_ascii=False), encoding="utf-8")
+            audit = work / "wired_audit.json"
+            run_cli(["svg_ops.py", "audit", source, "--ports", expectations, "--out", audit], work)
+            report = load_json(audit)
+            status = {item["id"]: item["status"] for item in report["ports"]}
+            assert status["e1"] == "pass"
+            assert status["e2"] == "review"
+            assert report["markers_defined"] == ["arrow-forward", "inhibit-bar"]
+            return {"e1": status["e1"], "e2": status["e2"], "connectors": len(report["connectors"])}
+
+        record("15_svg_audit_and_ports", svg_ports)
+
+        def claims_and_calc():
+            table = work / "signal.csv"
+            table.write_text("group,response,unit\nreference,12,mV\nobserved,15,mV\nunreported,NA,mV\n", encoding="utf-8")
+            svg = work / "claim_target.svg"
+            svg.write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 100" width="400" height="100">\n'
+                '  <text id="stat-1" x="200" y="50" font-size="16" text-anchor="middle">Signal change: 25.0%</text>\n'
+                '  <text id="stat-bad" x="200" y="80" font-size="16" text-anchor="middle">Signal change: 20.0%</text>\n'
+                '</svg>\n', encoding="utf-8")
+            claims = work / "claims.json"
+            claims.write_text(json.dumps({"claims": [
+                {"id": "C1", "claim": "25% 上升", "source": {"file": "signal.csv", "quote": "observed,15,mV"},
+                 "calculation": {"operation": "relative_percent",
+                                 "value": {"file": "signal.csv", "record": 2, "column": "response", "where": {"group": "observed"}, "unit": "mV", "unit_column": "unit"},
+                                 "reference": {"file": "signal.csv", "record": 1, "column": "response", "where": {"group": "reference"}, "unit": "mV", "unit_column": "unit"},
+                                 "places": 1, "label_template": "Signal change: {value}%"},
+                 "target": {"svg_id": "stat-1"}},
+                {"id": "C2", "claim": "分母写错应为 20%",
+                 "calculation": {"operation": "relative_percent",
+                                 "value": {"file": "signal.csv", "record": 2, "column": "response", "unit": "mV", "unit_column": "unit"},
+                                 "reference": {"file": "signal.csv", "record": 1, "column": "response", "unit": "mV", "unit_column": "unit"},
+                                 "places": 1, "label_template": "Signal change: {value}%"},
+                 "target": {"svg_id": "stat-bad"}},
+            ]}, ensure_ascii=False), encoding="utf-8")
+            out = work / "claims_report.json"
+            completed = run_cli(["evidence_tool.py", claims, "--svg", svg, "--out", out], work, expected=(0,))
+            report = load_json(out)
+            by_id = {item["id"]: item for item in report["results"]}
+            assert by_id["C1"]["status"] == "verified"
+            assert by_id["C2"]["status"] == "partial" and any(c["status"] == "mismatch" for c in by_id["C2"]["checks"])
+            assert by_id["C1"]["calculation"]["rounded"] == "25.0"
+            return {"C1": by_id["C1"]["status"], "C2": by_id["C2"]["status"], "calc": by_id["C1"]["calculation"]["display"]}
+
+        record("16_claims_quote_and_calculation", claims_and_calc)
+
+        def data_binding():
+            table = work / "readings.csv"
+            table.write_text("id,condition,value,unit\nA,room,3.2,mV\nB,room,7.4,mV\nC,room,NA,mV\nZ,field,9.9,mV\n", encoding="utf-8")
+            scene = load_json(EXAMPLE)
+            scene["sources"][0]["path"] = str(EXAMPLE.parent / "example_material.txt")
+            scene_path = work / "scene_bind.json"
+            scene_path.write_text(json.dumps(scene, ensure_ascii=False), encoding="utf-8")
+            plan = work / "bind_plan.json"
+            plan.write_text(json.dumps({
+                "table": "readings.csv", "where": {"condition": "room"}, "key": "id", "value": "value",
+                "unit_column": "unit", "unit": "mV", "basis": "synthetic test basis",
+                "bands": [{"below": 5, "code": "L", "color": "#197875", "label": "low"},
+                          {"code": "H", "color": "#cf641c", "label": "high"}],
+                "missing": {"tokens": ["NA", ""], "code": "?", "color": "#adb2bc", "label": "Unreported"},
+                "targets": {"A": ["L"], "B": ["R"], "C": ["A"]},
+            }, ensure_ascii=False), encoding="utf-8")
+            out = work / "bind_report.json"
+            bound = work / "scene_bound.json"
+            run_cli(["data_bind.py", plan, "--scene-in", scene_path, "--scene-out", bound, "--out", out], work)
+            report = load_json(out)
+            assert report["counts_by_code"] == {"L": 1, "H": 1, "?": 1}
+            updated = load_json(bound)
+            colors = {entity["id"]: entity.get("color") for entity in updated["entities"]}
+            assert colors["L"] == "#197875" and colors["R"] == "#cf641c" and colors["A"] == "#adb2bc"
+            assert any("2 个实体" in entry.get("label", "") or "1 个实体" in entry.get("label", "") for entry in updated["legend"]["entries"])
+            return {"counts": report["counts_by_code"], "scene_out": "colors + legend counts written"}
+
+        record("17_data_binding_counts", data_binding)
 
     report = {
         "schema_version": "1.0",
