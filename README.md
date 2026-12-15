@@ -1,15 +1,18 @@
-# traceable-schematic
+# traceable-schematic（v2.0）
 
-郑州大学第二期科研绘图赛题 **challenge-98e5a474《科研示意图生成与编辑》** 参赛作品（Skill）。
+郑州大学第二期科研绘图赛题 **challenge-98e5a474《科研示意图生成与编辑》** 参赛 Skill。
 
-- 入口：`SKILL.md`（YAML frontmatter 含 name/description）
-- 设计说明与 16 个评分点对应：`SUBMISSION.md`
-- 使用说明：`USAGE.md`　｜　本机实跑记录：`VALIDATION.md`
-- 场景规范：`references/scene-spec.md`　｜　环境与导出：`references/environment-export.md`
-- 脚本：`scripts/schematic_tool.py`（校验/布局/SVG/导出/差异/结果封装）、`scripts/self_test.py`（回归）
-- 资源：`assets/`（合成示例、材料、配色与期刊预设）
+- 入口：`SKILL.md`（任务形态路由 + 工作流）
+- 配方与 JSON 契约：`WORKFLOW.md`
+- 设计说明 / 16 点评分对应：`SUBMISSION.md`　｜　实跑记录：`VALIDATION.md`　｜　用法：`USAGE.md`
+- 脚本：`scripts/schematic_tool.py`（brief / preflight / validate / export / diff / finalize）、
+  `scripts/svg_ops.py`（给定 SVG 的带原值守卫编辑 + 审计 + 端口实测）、
+  `data_bind.py`（数据表→颜色/类别码/计数图例）、`evidence_tool.py`（PDF 页级引文 + 比较数值复算）、
+  `scripts/self_test.py`（18 项合成正反例）
+- 资源：`assets/`（合成材料/场景/表/claims、配色与期刊预设）、`references/`
 
-核心主张：同一份 `scene.json` 同时驱动科学关系校验、布局、图例、导出与 `result.json`，
-每个实体/关系/包含组都挂来源引文与定位，未决关系显式标注不确定性，交付可编辑源文件与真实导出件。
+两条主路径：① 新建/重画：scene.json → 可编辑 SVG/PNG/PDF/EPS/TIFF + 契约 result.json；
+② 保留来源的编辑：在给定可编辑 SVG 上按 id 定点修改（old 守卫、protected 校验、不覆盖原稿），
+或用同一张测量表刷新颜色、类别码与图例计数，并可用 PDF 物理页引文与独立复算核对图上数值。
 
-`assets/` 内所有材料为合成示例，不是平台案例，也不代表任何真实生物机制。
+`assets/` 内容均为合成示例，不是平台案例，不代表真实生物机制。
