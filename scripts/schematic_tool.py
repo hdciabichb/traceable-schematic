@@ -26,7 +26,7 @@ import warnings
 import zlib
 
 TOOL_NAME = "traceable-schematic"
-TOOL_VERSION = "2.0.0"
+TOOL_VERSION = "2.2.0"
 ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
 TEXT_EXTENSIONS = {".txt", ".md", ".csv", ".tsv", ".json", ".xml", ".html", ".htm"}
 INCOMPLETE_CODES = {
@@ -887,6 +887,7 @@ def compute_layout(spec):
         "ungrouped_groups": sorted(pending),
         "long_edge_channels": routed_channels,
         "long_edge_candidates": len(long_edges),
+        "legend_height": legend_height(spec),
     }
 
 
@@ -927,6 +928,12 @@ def resolve_canvas(spec):
     probe.setdefault("canvas", {})["height"] = 4000
     probe.setdefault("layout", {})["fit_canvas"] = False
     layout = compute_layout(probe)
+    if spec.get("layout", {}).get("mode") == "manual":
+        bottom = max([box["y"] + box["h"] for box in layout["boxes"].values()]
+                     + [box["y"] + box["h"] for box in layout["group_boxes"].values()] + [140])
+        height = math.ceil((bottom + 40 + legend_height(spec)) / 10.0) * 10
+        spec["canvas"]["height"] = height
+        return spec, {"from": original if original != "auto" else "auto", "to": height, "estimated_content": round(bottom, 2)}
     gap = float(spec.get("layout", {}).get("node_gap", 48))
     layers = {}
     for box in layout["boxes"].values():
@@ -945,9 +952,13 @@ def resolve_canvas(spec):
     height = math.ceil((top_pad + content + legend_height(spec) + 34 + 26 * candidates) / 10.0) * 10
     # Fixed point: the measured content bottom depends on the canvas height
     # (columns are centred), so grow until the routed channels really fit.
-    for _ in range(5):
+    for _ in range(6):
         probe["canvas"]["height"] = height
-        measured = compute_layout(probe)
+        try:
+            measured = compute_layout(probe)
+        except ToolError:
+            height += 40
+            continue
         content_bottom = max((box["y"] + box["h"] for box in measured["boxes"].values()), default=top_pad)
         legend_top = height - legend_height(spec) - 12
         need = content_bottom + 18.0 * candidates + 16
@@ -959,7 +970,10 @@ def resolve_canvas(spec):
     for _ in range(8):
         smaller = height - 20
         probe["canvas"]["height"] = smaller
-        measured = compute_layout(probe)
+        try:
+            measured = compute_layout(probe)
+        except ToolError:
+            break
         content_bottom = max((box["y"] + box["h"] for box in measured["boxes"].values()), default=top_pad)
         legend_top = smaller - legend_height(spec) - 12
         if legend_top - (content_bottom + 18.0 * candidates + 16) < 0:
@@ -1030,10 +1044,10 @@ def audit_layout(layout):
     if layout["ungrouped_groups"]:
         issue(errors, "group_cycle", "分组存在循环 parent_id 或无法计算边界。", "groups")
     bounds = content_bounds(layout)
-    if bounds:
-        used_height = bounds["y2"] - bounds["y1"]
-        if height > 0 and used_height / height < 0.45:
-            issue(warnings, "whitespace_excess", f"图面内容仅占画布高度的 {used_height / height:.0%}；建议设置 canvas.height 为 \"auto\" 或缩小画布，避免大面积留白。", "canvas.height")
+    if bounds and layout.get("legend_height") is not None:
+        gap_below = height - layout["legend_height"] - bounds["y2"]
+        if gap_below > 140:
+            issue(warnings, "whitespace_excess", f"图面内容与图例之间空出 {gap_below:.0f} 单位；建议设置 canvas.height 为 \"auto\" 或缩小画布，避免大面积留白。", "canvas.height")
     return errors, warnings, {"node_overlaps": overlaps, "edge_crossings": crossings, "cyclic_nodes": layout["cyclic_nodes"], "content_bounds": bounds}
 
 
@@ -1865,6 +1879,18 @@ def verify_artifact(path, fmt, expected_pixels=None, expected_dpi=None, expected
                     result["valid"] = False
             else:
                 result["checks"].append("page_size_not_checked")
+        if "page_size_mm" not in result and expected_page_mm:
+            try:
+                import fitz
+                with fitz.open(str(path)) as doc:
+                    rect = doc[0].rect
+                measured = (rect.width / 72 * 25.4, rect.height / 72 * 25.4)
+                result["page_size_mm"] = measured
+                result["checks"].append(f"page_size_mm={measured[0]:.3f}x{measured[1]:.3f}")
+                if any(abs(measured[index] - expected_page_mm[index]) > 0.5 for index in (0, 1)):
+                    result["valid"] = False
+            except Exception:
+                result["checks"].append("page_size_not_checked")
         fonts = shutil.which("pdffonts")
         if fonts:
             completed = subprocess.run([fonts, str(path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
@@ -1916,6 +1942,276 @@ def load_preset(name):
         if name in presets.get(key, {}):
             return dict(presets[key][name], preset=name, preset_group=key)
     raise ToolError(f"预设不存在：{name}；可用预设见 assets/presets.json")
+
+
+def _svg_aspect(svg_text):
+    """(width, height) from viewBox or width/height attributes; None if unknown."""
+    import re as _re
+    match = _re.search(r'viewBox\s*=\s*"([^"]+)"', svg_text)
+    if match:
+        parts = [float(x) for x in _re.split(r"[\s,]+", match.group(1).strip()) if x]
+        if len(parts) == 4 and parts[2] > 0 and parts[3] > 0:
+            return parts[2], parts[3]
+    w = _re.search(r'\swidth\s*=\s*"([\d.]+)', svg_text)
+    h = _re.search(r'\sheight\s*=\s*"([\d.]+)', svg_text)
+    if w and h and float(w.group(1)) > 0 and float(h.group(1)) > 0:
+        return float(w.group(1)), float(h.group(1))
+    return None
+
+
+def _fit_pdf_page(path, width_mm, height_mm):
+    """Scale a converted PDF page to the exact physical size, keeping vectors."""
+    try:
+        import fitz
+    except ImportError:
+        return False
+    target_w, target_h = width_mm / 25.4 * 72, height_mm / 25.4 * 72
+    with fitz.open(str(path)) as doc:
+        page = doc[0]
+        if abs(page.rect.width - target_w) < 0.5 and abs(page.rect.height - target_h) < 0.5:
+            return False
+        new = fitz.open()
+        try:
+            new_page = new.new_page(width=target_w, height=target_h)
+            new_page.show_pdf_page(new_page.rect, doc, 0)
+            data = new.tobytes()
+        finally:
+            new.close()
+    Path(path).write_bytes(data)
+    return True
+
+
+def tree_command(args):
+    """Lay out a containment tree (structure spec) into a scene.json for export."""
+    spec = load_json(args.spec)
+    root = spec["root"]
+    leaf_w = float(spec.get("leaf_width", 170))
+    leaf_h = float(spec.get("leaf_height", 64))
+    gap_x = float(spec.get("gap_x", 40))
+    gap_y = float(spec.get("gap_y", 48))
+    pad, title = 22.0, 28.0
+    entities_meta, group_meta, positions = {}, {}, {}
+    kind_default = spec.get("kind_default", "process")
+
+    def collect(node, parent_group=None):
+        if not node.get("members"):
+            entities_meta[node["id"]] = {
+                "id": node["id"], "label": node.get("label", node["id"]),
+                "kind": node.get("kind", kind_default), "width": leaf_w, "height": leaf_h,
+                "evidence_ids": node.get("evidence_ids", []),
+            }
+            return
+        meta = {"id": node["id"], "label": node.get("label", node["id"]), "member_ids": [],
+                "evidence_ids": node.get("evidence_ids", [])}
+        if parent_group:
+            meta["parent_id"] = parent_group
+        group_meta[node["id"]] = meta
+        for child in node["members"]:
+            if child.get("members"):
+                meta["member_ids"]  # parent link set by collect(child, node id)
+                collect(child, node["id"])
+            else:
+                collect(child)
+                meta["member_ids"].append(child["id"])
+
+    def size(node):
+        if not node.get("members"):
+            return leaf_w, leaf_h
+        measured = [(child, size(child)) for child in node["members"]]
+        cols = max(1, int(node.get("columns", spec.get("columns", 1))))
+        rows = [measured[i:i + cols] for i in range(0, len(measured), cols)]
+        row_sizes = []
+        content_w, content_h = 0.0, 0.0
+        for row in rows:
+            rw = sum(item[1][0] for item in row) + gap_x * (len(row) - 1)
+            rh = max(item[1][1] for item in row)
+            row_sizes.append((rw, rh))
+            content_w = max(content_w, rw)
+            content_h += rh
+        content_h += gap_y * (len(rows) - 1)
+        placements = []
+        cy = 0.0
+        for row, (rw, rh) in zip(rows, row_sizes):
+            cx = (content_w - rw) / 2.0
+            for child, child_size in row:
+                placements.append((child, cx, cy))
+                cx += child_size[0] + gap_x
+            cy += rh + gap_y
+        node["_placements"] = placements
+        return content_w + 2 * pad, content_h + 2 * pad + title
+
+    def place(node, bx, by):
+        if not node.get("members"):
+            positions[node["id"]] = (bx, by)
+            return
+        ox, oy = bx + pad, by + pad + title
+        for child, dx, dy in node.get("_placements", []):
+            place(child, ox + dx, oy + dy)
+
+    collect(root)
+    total_w, total_h = size(root)
+    margin = float(spec.get("margin", 60))
+    place(root, margin, 90)
+    entities = []
+    for identifier, (x, y) in positions.items():
+        entity = dict(entities_meta[identifier])
+        entity["x"], entity["y"] = round(x, 1), round(y, 1)
+        entities.append(entity)
+    scene = {
+        "schema_version": "1.0",
+        "title": spec.get("title", ""),
+        "description": spec.get("description", ""),
+        "canvas": {"width": math.ceil(total_w + 2 * margin), "height": "auto", "background": "#FFFFFF",
+                   "font_family": spec.get("font_family", "Arial, DejaVu Sans, Noto Sans CJK SC, sans-serif"),
+                   "font_size": spec.get("font_size", 16)},
+        "layout": {"mode": "manual", "margin": margin},
+        "export": {"width_mm": spec.get("width_mm", 180), "dpi": spec.get("dpi", 300), "color_mode": "RGB"},
+        "sources": spec.get("sources", []),
+        "evidence": spec.get("evidence", []),
+        "entities": entities,
+        "relations": [],
+        "groups": list(group_meta.values()),
+        "legend": {"show": True, "title": spec.get("legend_title", "图例"), "kind_legend": True},
+    }
+    if spec.get("panel"):
+        scene["annotations"] = [{"id": "panel_a", "text": spec["panel"], "position": "panel", "group_id": root["id"], "font_size": 22}]
+    if spec.get("annotations"):
+        scene.setdefault("annotations", []).extend(spec["annotations"])
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    write_json(out, scene)
+    print(json.dumps({"status": "tree_scene", "entities": len(entities), "groups": len(group_meta),
+                      "canvas": scene["canvas"]["width"], "out": str(out)}, ensure_ascii=False))
+    return 0
+
+
+def svg_export_command(args):
+    """Render an existing (possibly edited) SVG to real PNG/PDF/EPS/TIFF with checks."""
+    source = Path(args.svg)
+    if not source.is_file():
+        raise ToolError(f"SVG 不存在：{source}")
+    svg_text = source.read_text(encoding="utf-8", errors="replace")
+    aspect = _svg_aspect(svg_text)
+    if aspect is None:
+        raise ToolError("无法从 viewBox/width/height 读取 SVG 尺寸，无法换算物理宽度。")
+    w_units, h_units = aspect
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    basename = args.basename or source.stem
+    width_mm = float(args.width_mm or 180)
+    dpi = int(args.dpi or 300)
+    pixel_width = round(width_mm / 25.4 * dpi)
+    pixel_height = round(pixel_width * h_units / w_units)
+    requested = []
+    for value in args.formats.split(","):
+        fmt = value.strip().lower()
+        if fmt == "tif":
+            fmt = "tiff"
+        if fmt and fmt not in requested:
+            requested.append(fmt)
+    for required in ("png", "svg"):
+        if required not in requested:
+            requested.insert(0, required)
+    svg_out = out_dir / f"{basename}.svg"
+    if source.resolve() != svg_out.resolve():
+        shutil.copyfile(source, svg_out)
+    artifacts = [artifact_record(svg_out, out_dir, "editable_vector", True)]
+    exports, failures = [], []
+    priorities = ["cairosvg", "inkscape", "rsvg-convert", "pymupdf", "convert"]
+    if args.backend != "auto":
+        priorities = [args.backend]
+    for fmt in requested:
+        if fmt == "svg":
+            continue
+        path = out_dir / f"{basename}.{fmt}"
+        attempts = []
+        backend = None
+        details = {}
+        if fmt == "tiff":
+            # derive TIFF from the rendered PNG (no extra backend needed)
+            png_path = out_dir / f"{basename}.png"
+            try:
+                if not png_path.is_file():
+                    raise ToolError("需要先生成 PNG 才能导出 TIFF")
+                from PIL import Image
+                with Image.open(png_path) as image:
+                    image.convert("RGB").save(path, format="TIFF", compression="tiff_lzw", dpi=(dpi, dpi))
+                backend = "pillow"
+                details = {"derived_from": png_path.name}
+                attempts.append({"backend": "pillow", "status": "success"})
+            except Exception as exc:
+                attempts.append({"backend": "pillow", "status": "failed", "error": str(exc)[:400]})
+        else:
+            for candidate in priorities:
+                if not backend_available(candidate):
+                    attempts.append({"backend": candidate, "status": "unavailable"})
+                    continue
+                try:
+                    details = export_one(candidate, fmt, svg_out, path, None, {"width": w_units, "height": h_units},
+                                         width_mm, dpi, pixel_width, pixel_height)
+                    backend = candidate
+                    attempts.append({"backend": candidate, "status": "success"})
+                    break
+                except Exception as exc:
+                    attempts.append({"backend": candidate, "status": "failed", "error": str(exc)[:400]})
+        exports.append({"format": fmt, "backend": backend, "attempts": attempts, "details": details})
+        if backend is None:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+            failures.append({"format": fmt, "error": "无可用后端或全部失败", "attempts": attempts})
+            continue
+        if fmt == "png":
+            details["pixel_size_normalized"] = normalize_png_dimensions(path, pixel_width, pixel_height, dpi)
+            details["png_color_mode"] = "RGB"
+            set_png_dpi(path, dpi)
+        elif fmt == "pdf":
+            details["page_scaled_to_mm"] = _fit_pdf_page(path, width_mm, width_mm * h_units / w_units)
+        elif fmt == "tiff":
+            details["pixel_size_normalized"] = normalize_tiff_dimensions(path, pixel_width, pixel_height, dpi)
+        expected = (pixel_width, pixel_height) if fmt in {"png", "tiff"} else None
+        page_mm = (width_mm, width_mm * h_units / w_units) if fmt == "pdf" else None
+        check = verify_artifact(path, fmt, expected, expected_dpi=dpi if fmt in {"png", "tiff"} else None, expected_page_mm=page_mm)
+        if not check["valid"]:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+            failures.append({"format": fmt, "error": "输出审计失败", "verification": check})
+            continue
+        role = "raster_preview" if fmt == "png" else "vector_export" if fmt in {"pdf", "eps"} else "raster_export"
+        artifacts.append(artifact_record(path, out_dir, role, editable=fmt == "eps"))
+    fonts = None
+    pdf_path = out_dir / f"{basename}.pdf"
+    if pdf_path.is_file():
+        try:
+            import fitz
+            with fitz.open(str(pdf_path)) as doc:
+                fonts = sorted({f[3] for f in doc[0].get_fonts()})
+        except Exception:
+            fonts = None
+    audit = {
+        "schema_version": "1.0",
+        "status": "rendered" if not failures else "partial",
+        "source_svg": str(source),
+        "source_sha256": file_hash(source),
+        "svg_sha256": file_hash(svg_out),
+        "viewBox": svg_text[:0] or None,
+        "canvas_units": [w_units, h_units],
+        "export_parameters": {"width_mm": width_mm, "height_mm": round(width_mm * h_units / w_units, 2), "dpi": dpi,
+                              "pixel": [pixel_width, pixel_height], "requested_formats": requested},
+        "artifacts": artifacts,
+        "exports": exports,
+        "export_failures": failures,
+        "pdf_fonts": fonts,
+        "note": "给定 SVG 直接渲染；Matplotlib 几何重绘不适用于任意 SVG，故不参与本命令后端。",
+    }
+    manifest_path = out_dir / f"{basename}.manifest.json"
+    write_json(manifest_path, audit)
+    print(json.dumps({"status": audit["status"], "artifacts": [a["path"] for a in artifacts],
+                      "failures": failures, "pdf_fonts": fonts, "manifest": str(manifest_path)}, ensure_ascii=False))
+    return 0 if not failures else 1
 
 
 def export_command(args):
@@ -2313,6 +2609,17 @@ def fill_contract(contract, capabilities):
     Returns (values, mapping, missing_required). Unknown values are ``None`` and
     reported, never invented.
     """
+    list_contract = isinstance(contract, list) and contract and all(isinstance(item, str) for item in contract)
+    if list_contract:
+        properties = {}
+        for name in contract:
+            schema = {"type": "string"}
+            if name in {"uncertainties", "notes", "exceptions", "warnings", "risks"}:
+                schema = {"type": "array"}
+            if name == "status":
+                schema = {"type": "string", "enum": ["success", "partial", "complete", "completed"]}
+            properties[name] = schema
+        contract = {"properties": properties, "required": list(contract)}
     properties = contract.get("properties") if isinstance(contract, dict) else None
     required = contract.get("required", []) if isinstance(contract, dict) else []
     if not isinstance(properties, dict):
@@ -2377,7 +2684,7 @@ def fill_contract(contract, capabilities):
     for key in required:
         if key not in values:
             missing.append(key)
-    return values, mapping, missing, "json_schema"
+    return values, mapping, missing, ("field_list" if list_contract else "json_schema")
 
 
 def brief_command(args):
@@ -2482,6 +2789,30 @@ def brief_command(args):
         else:
             entry["kind"] = "other"
         report["materials"].append(entry)
+    if isinstance(case, dict):
+        extras = {k: v for k, v in case.items() if k not in {"case_id", "task", "output_contract"}}
+        if extras:
+            report["case_extra"] = extras
+    workorders = []
+    for path in sorted(root.rglob("*")):
+        if not path.is_file():
+            continue
+        name = path.name.lower()
+        if "workorder" not in name and "work_order" not in name and "工单" not in path.name:
+            continue
+        item = {"path": str(path.relative_to(root)), "bytes": path.stat().st_size, "sha256": file_hash(path)}
+        suffix = path.suffix.lower()
+        if suffix == ".json":
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                item["keys"] = list(data.keys())[:40] if isinstance(data, dict) else f"list[{len(data)}]"
+                item["preview"] = json.dumps(data, ensure_ascii=False)[:1200]
+            except Exception as exc:
+                item["error"] = str(exc)[:200]
+        else:
+            item["preview"] = path.read_text(encoding="utf-8", errors="replace")[:1200]
+        workorders.append(item)
+    report["workorders"] = workorders
     terms = list(args.find or [])
     if terms:
         for path in sorted(root.rglob("*.pdf")):
@@ -2495,6 +2826,8 @@ def brief_command(args):
         "contract_fields": (report.get("contract") or {}).get("properties") or (report.get("contract") or {}).get("fields"),
         "materials": [(m["path"], m["kind"]) for m in report["materials"]],
         "locate_terms": {term: sum(v["total"] for v in terms_map.values()) for term, terms_map in _transpose(report["locate"]).items()} if terms else {},
+        "workorders": [item["path"] for item in report.get("workorders", [])],
+        "case_extra_keys": list((report.get("case_extra") or {}).keys()),
         "out": str(out),
     }, ensure_ascii=False))
     return 0
@@ -2807,6 +3140,19 @@ def build_parser():
     validate.add_argument("--spec", required=True)
     validate.add_argument("--audit", required=True)
     validate.set_defaults(function=validate_command)
+    tree = subparsers.add_parser("tree", help="把结构/层级树 JSON 布局为 scene.json（嵌套包含组，供 export 使用）")
+    tree.add_argument("--spec", required=True)
+    tree.add_argument("--out", required=True)
+    tree.set_defaults(function=tree_command)
+    svg_export = subparsers.add_parser("svg-export", help="把给定 SVG（含编辑后的 SVG）真实渲染为 PNG/PDF/EPS/TIFF")
+    svg_export.add_argument("--svg", required=True)
+    svg_export.add_argument("--out-dir", required=True)
+    svg_export.add_argument("--basename")
+    svg_export.add_argument("--width-mm", type=float)
+    svg_export.add_argument("--dpi", type=int)
+    svg_export.add_argument("--formats", default="svg,png,pdf")
+    svg_export.add_argument("--backend", default="auto", choices=["auto", "cairosvg", "inkscape", "rsvg-convert", "pymupdf", "convert"])
+    svg_export.set_defaults(function=svg_export_command)
     export = subparsers.add_parser("export", help="生成可编辑 SVG、语义源文件及真实导出件")
     export.add_argument("--spec", required=True)
     export.add_argument("--out-dir", required=True)
