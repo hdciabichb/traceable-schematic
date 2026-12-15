@@ -299,9 +299,9 @@ def set_element_text(node, value):
     node.text = value
 
 
-def edit_command(args):
-    source = Path(args.svg)
-    target = Path(args.out)
+def apply_edits(source, plan, target, log_path):
+    """Programmatic core of `edit`: returns the log dict, raises SvgIssue on any guard failure."""
+    source, target, log_path = Path(source), Path(target), Path(log_path)
     if source.resolve() == target.resolve():
         raise SvgIssue("不得覆盖原稿：输出必须写到另一个文件，保留原始来源。")
     tree = load(source)
@@ -309,7 +309,6 @@ def edit_command(args):
     nodes, duplicates = by_id(root)
     if duplicates:
         raise SvgIssue("SVG 中存在重复 id，无法安全定位：" + ", ".join(sorted(set(duplicates))))
-    plan = json.loads(Path(args.plan).read_text(encoding="utf-8"))
     edits = plan.get("edits", plan if isinstance(plan, list) else [])
     protected = list(plan.get("protected", [])) if isinstance(plan, dict) else []
     before_snapshot = {pid: ET.tostring(nodes[pid], encoding="unicode") for pid in protected if pid in nodes}
@@ -341,12 +340,10 @@ def edit_command(args):
             if norm(str(old)) != norm(actual_before):
                 raise SvgIssue(f"edits[{index}] 原值与文件不符 id={identifier}: 期望 {old!r}，实际 {actual_before!r}")
             set_element_text(node, str(new))
-            actual_after = element_text(node)
         else:
             if str(old) != actual_before:
                 raise SvgIssue(f"edits[{index}] 原值与文件不符 id={identifier} field={field}: 期望 {old!r}，实际 {actual_before!r}")
             node.set(field, str(new))
-            actual_after = node.get(field) or ""
         bbox = root_bbox(node, parents)
         log.append({
             "index": index,
@@ -376,9 +373,126 @@ def edit_command(args):
         "changes": log,
         "note": "改后必须重新导出预览；未列出的对象保持原 ID 与几何。",
     }
-    Path(args.log).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({"status": "edited", "changes": len(log), "out": str(target), "log": args.log}, ensure_ascii=False))
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return report
+
+
+def edit_command(args):
+    report = apply_edits(args.svg, json.loads(Path(args.plan).read_text(encoding="utf-8")), args.out, args.log)
+    print(json.dumps({"status": "edited", "changes": report["change_count"], "out": str(args.out), "log": args.log}, ensure_ascii=False))
     return 0
+
+
+# --------------------------------------------------------------------------
+# scale-bar: numeric edits driven by a real axis (data -> y/height)
+# --------------------------------------------------------------------------
+
+def _decimal(value):
+    from decimal import Decimal
+
+    return Decimal(str(value))
+
+
+def _interp_y(ticks, value):
+    """Map a data value to a y coordinate on a linear axis given by ticks."""
+    points = sorted(((_decimal(item[0]), float(item[1])) for item in ticks), key=lambda pair: pair[0])
+    if len(points) < 2:
+        raise SvgIssue("ticks 至少需要两个 [数据值, y] 点")
+    for (v1, y1), (v2, y2) in zip(points, points[1:]):
+        if v2 == v1:
+            raise SvgIssue("ticks 中出现重复数据值")
+        if y1 == y2:
+            raise SvgIssue("ticks 中两条刻度 y 相同，无法确定比例")
+    values = [pair[0] for pair in points]
+    if value < values[0] or value > values[-1]:
+        raise SvgIssue(f"数值 {value} 超出刻度范围 [{values[0]}, {values[-1]}]，不做外推")
+    for (v1, y1), (v2, y2) in zip(points, points[1:]):
+        if v1 <= value <= v2:
+            ratio = float((value - v1) / (v2 - v1))
+            return y1 + (y2 - y1) * ratio
+    raise SvgIssue("无法在 ticks 中定位数值")
+
+
+def _fmt(number):
+    text = f"{float(number):.2f}".rstrip("0").rstrip(".")
+    return "0" if text in {"-0", ""} else text
+
+
+def scale_bar_command(args):
+    source, target = Path(args.svg), Path(args.out)
+    if source.resolve() == target.resolve():
+        raise SvgIssue("不得覆盖原稿：请输出到另一个文件。")
+    tree = load(source)
+    root = tree.getroot()
+    nodes, duplicates = by_id(root)
+    if duplicates:
+        raise SvgIssue("SVG 中存在重复 id：" + ", ".join(sorted(set(duplicates))))
+    plan = json.loads(Path(args.plan).read_text(encoding="utf-8"))
+    protected = list(plan.get("protected", []))
+    before = {pid: ET.tostring(nodes[pid], encoding="unicode") for pid in protected if pid in nodes}
+    missing = [pid for pid in protected if pid not in nodes]
+    if missing:
+        raise SvgIssue("protected 引用了不存在的 id：" + ", ".join(missing))
+    parents = parent_map(root)
+    log = []
+    for index, edit in enumerate(plan.get("edits", [])):
+        identifier = edit.get("id")
+        if identifier not in nodes:
+            raise SvgIssue(f"edits[{index}] 引用了不存在的 id：{identifier}")
+        node = nodes[identifier]
+        tag = local(node.tag)
+        if tag not in {"rect"}:
+            raise SvgIssue(f"edits[{index}] 目标 {identifier} 是 <{tag}>，scale-bar 只支持 rect 柱形")
+        old = edit.get("old")
+        if not isinstance(old, dict) or "y" not in old or "height" not in old:
+            raise SvgIssue(f"edits[{index}] 必须给出 old={{'y': 原值, 'height': 原值}}")
+        actual = {"y": node.get("y") or "", "height": node.get("height") or ""}
+        if _fmt_compare(actual["y"], old["y"]) is False or _fmt_compare(actual["height"], old["height"]) is False:
+            raise SvgIssue(f"edits[{index}] 原值与文件不符 id={identifier}: 期望 y={old['y']!r},height={old['height']!r}；实际 y={actual['y']!r},height={actual['height']!r}")
+        value = _decimal(edit["value"])
+        ticks = edit.get("ticks")
+        if not ticks:
+            raise SvgIssue(f"edits[{index}] 缺少 ticks=[[数据值, y], ...]")
+        baseline = float(edit["baseline"])
+        new_y = _interp_y(ticks, value)
+        new_height = baseline - new_y
+        if new_height <= 0:
+            raise SvgIssue(f"edits[{index}] 计算得到 height={new_height:.2f} ≤ 0（baseline={baseline}，new_y={new_y:.2f}），请检查 ticks 方向与基线")
+        node.set("y", _fmt(new_y))
+        node.set("height", _fmt(new_height))
+        box = root_bbox(node, parents)
+        log.append({
+            "index": index, "id": identifier, "field": "bar",
+            "value": str(value), "ticks": ticks, "baseline": baseline,
+            "old": {"y": actual["y"], "height": actual["height"]},
+            "new": {"y": node.get("y"), "height": node.get("height")},
+            "source": edit.get("source", ""), "reason": edit.get("reason", ""),
+            "bbox_root": [round(v, 2) for v in box] if box else None,
+            "status": "applied",
+        })
+    for pid, snapshot in before.items():
+        if ET.tostring(nodes[pid], encoding="unicode") != snapshot:
+            raise SvgIssue(f"被保护对象被改动：{pid}")
+    write(tree, target)
+    report = {
+        "schema_version": "1.0", "source": str(source), "output": str(target),
+        "source_sha256": sha256(source), "output_sha256": sha256(target),
+        "protected": protected, "protected_unchanged": True,
+        "change_count": len(log), "changes": log,
+        "note": "线性轴 y = interp(value; ticks)，height = baseline − y；不适用于对数轴或堆叠图，须按实际坐标重算。",
+    }
+    Path(args.log).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps({"status": "scaled", "changes": len(log), "out": str(target), "log": args.log}, ensure_ascii=False))
+    return 0
+
+
+def _fmt_compare(actual, expected):
+    """Compare numeric strings tolerant of formatting (120 vs 120.0) but exact when non-numeric."""
+    try:
+        return abs(float(actual) - float(expected)) < 1e-9 and str(expected) != ""
+    except (TypeError, ValueError):
+        return actual == str(expected)
 
 
 # --------------------------------------------------------------------------
@@ -597,6 +711,12 @@ def main(argv=None):
     edit.add_argument("out")
     edit.add_argument("--log", required=True)
     edit.set_defaults(function=edit_command)
+    scale_bar = sub.add_parser("scale-bar", help="按真实数据与线性刻度重算 rect 柱高（带原值守卫）")
+    scale_bar.add_argument("svg")
+    scale_bar.add_argument("plan")
+    scale_bar.add_argument("out")
+    scale_bar.add_argument("--log", required=True)
+    scale_bar.set_defaults(function=scale_bar_command)
     audit = sub.add_parser("audit", help="清点 SVG 的 id、文字、连接器与 marker")
     audit.add_argument("svg")
     audit.add_argument("--out")
