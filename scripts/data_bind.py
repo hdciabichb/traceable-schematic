@@ -48,8 +48,10 @@ def main(argv=None):
     parser.add_argument("plan")
     parser.add_argument("--scene-in")
     parser.add_argument("--scene-out")
-    parser.add_argument("--svg", help="给定 SVG；用于生成编辑计划时读取当前属性值")
+    parser.add_argument("--svg", help="给定 SVG；用于生成编辑计划或直接应用着色/文字更新")
     parser.add_argument("--svg-plan", help="输出 svg_ops.py edit 可用的计划 JSON")
+    parser.add_argument("--out-svg", help="直接把颜色与类别码写回给定 SVG（另存，不覆盖原稿）")
+    parser.add_argument("--log", help="--out-svg 时的编辑日志路径，默认 <out-svg>.edit-log.json")
     parser.add_argument("--out", required=True, help="数据绑定报告 JSON")
     args = parser.parse_args(argv)
     try:
@@ -258,7 +260,7 @@ def run(args):
         scene_path_out.write_text(json.dumps(scene, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         report["scene_out"] = str(scene_path_out)
 
-    if args.svg and args.svg_plan:
+    if args.svg and (args.svg_plan or args.out_svg):
         tree = ET.parse(args.svg)
         nodes = {node.get("id"): node for node in tree.getroot().iter() if node.get("id")}
         edits = []
@@ -282,9 +284,24 @@ def run(args):
                     edits.append({"id": item["text"], "field": "text", "old": old,
                                   "new": assignment["code"],
                                   "source": plan.get("basis", ""), "reason": "类别代码随数据表更新"})
-        Path(args.svg_plan).write_text(json.dumps({"edits": edits}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        report["svg_plan"] = args.svg_plan
-        report["svg_plan_edits"] = len(edits)
+        plan_payload = {"protected": plan.get("protected", []), "edits": edits}
+        if args.svg_plan:
+            Path(args.svg_plan).write_text(json.dumps(plan_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            report["svg_plan"] = args.svg_plan
+            report["svg_plan_edits"] = len(edits)
+        if args.out_svg:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("svg_ops_for_bind", Path(__file__).with_name("svg_ops.py"))
+            svg_ops = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(svg_ops)
+            log_path = args.log or (args.out_svg + ".edit-log.json")
+            try:
+                applied = svg_ops.apply_edits(args.svg, plan_payload, args.out_svg, log_path)
+            except svg_ops.SvgIssue as exc:
+                raise BindError(f"SVG 写回失败：{exc}") from exc
+            report["svg_out"] = args.out_svg
+            report["svg_edit_log"] = log_path
+            report["svg_edit_count"] = applied["change_count"]
 
     out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"counts_by_code": counts, "counted_entities": len(counted_keys),
