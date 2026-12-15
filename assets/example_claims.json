@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {"id": "C1", "claim": "配体 L 激活受体 R（合成示例引文）",
+     "source": {"file": "example_material.txt", "quote": "配体 L 激活受体 R。"},
+     "target": {"scene_id": "L", "text": "配体 L"}},
+    {"id": "C2", "claim": "示例相对变化（演示复算流程，非真实数据）",
+     "calculation": {"operation": "relative_percent",
+        "value": {"file": "example_readings.csv", "record": 2, "column": "value", "where": {"id": "R"}, "unit": "mV", "unit_column": "unit"},
+        "reference": {"file": "example_readings.csv", "record": 1, "column": "value", "where": {"id": "L"}, "unit": "mV", "unit_column": "unit"},
+        "places": 1, "label_template": "示例变化 {value}%"}}
+  ]
+}
