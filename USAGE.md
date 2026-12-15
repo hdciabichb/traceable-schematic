@@ -8,14 +8,15 @@
 
 ## 资源结构
 
-- `SKILL.md`：Agent 触发条件、工作流和 Harbor 执行约束。
-- `scripts/schematic_tool.py`：预检、校验、布局、SVG、导出、差异及结果封装。
-- `scripts/self_test.py`：基于合成示例的离线回归。
-- `references/scene-spec.md`：完整 JSON 规范和命令接口。
-- `references/scientific-review.md`：实体、方向、包含、冲突和编辑复核。
-- `references/environment-export.md`：依赖、字体、后端、尺寸及异常处理。
-- `references/evaluation-related-work.md`：公开相关设计、创新边界、公平对照和维护。
-- `assets/`：合成示例、材料、配色/导出预设与期刊预设。
+- `SKILL.md`：触发条件、任务形态路由与 Harbor 执行约定（先读它）。
+- `WORKFLOW.md`：每个工具/配方的输入输出与失败条件（含 JSON 示例）。
+- `scripts/schematic_tool.py`：brief（清点+PDF 定位）、preflight、validate、export、diff、finalize。
+- `scripts/svg_ops.py`：`edit`（按 id 带原值守卫的局部编辑）、`audit`（id/文本/连接器/marker 清点 + `--ports` 端口实测）。
+- `scripts/data_bind.py`：数据表 → 实体颜色/类别码/计数图例（阈值档或类别）。
+- `scripts/evidence_tool.py`：引文（PDF 页码/CSV 行）核对、比较数值复算、与成品文字比对。
+- `scripts/self_test.py`：18 项合成正反例回归。
+- `references/`：scene-spec、scientific-review、environment-export、evaluation-related-work。
+- `assets/`：合成示例场景/材料/数据表/claims、配色/关系样式/期刊预设。
 
 ## 快速开始
 
@@ -64,6 +65,28 @@ python3 scripts/schematic_tool.py finalize \
 ```
 
 `--preset` 读取 `assets/presets.json` 的 `journal_presets`（如 `nature_single` 89 mm / 600 dpi、`elsevier_half` 90 mm / 500 dpi、`print_300` 180 mm / 300 dpi）。显式给出的 `--width-mm` / `--dpi` 优先于预设；实际生效值会写回 `figure.scene.json` 的 `export` 字段，保证重绘参数一致。
+
+## 另一类任务：编辑给定可编辑 SVG、数据驱动图例、页码级核对
+
+```bash
+# 1) 清点工作单与材料；在真实 PDF 中定位术语/图号（物理页+词框+整行上下文）
+python3 scripts/schematic_tool.py brief --input /input --out work/brief.json --find "Figure 3"
+
+# 2) 清点给定 SVG，再按 id 做带原值守卫的局部编辑（保留其余对象，不覆盖原稿）
+python3 scripts/svg_ops.py audit given.svg --out work/given.audit.json
+python3 scripts/svg_ops.py edit given.svg work/edits.json revised.svg --log work/edit_log.json
+
+# 3) 数据表 → 实体颜色/类别码/计数图例
+python3 scripts/data_bind.py work/plan.json --scene-in work/scene.json --scene-out work/scene_bound.json --out output/data-map.json
+
+# 4) 引文（PDF 物理页/CSV 行）核对 + 相对变化复算 + 与成品文字比对
+python3 scripts/evidence_tool.py work/claims.json --svg output/figure.svg --out output/evidence_report.json
+
+# 5) 箭头/抑制符端口实测（与节点锚点距离）
+python3 scripts/svg_ops.py audit output/figure.svg --ports work/ports.json --out output/ports_report.json
+```
+
+JSON 结构与判据见 `WORKFLOW.md`。要点：编辑 `old` 必须与文件一致、`protected` 对象不得变；`data_bind` 遇未知类别/单位不符会停机；`evidence_tool` 的 `page` 是 PDF 物理页，分母写错或图字不符会标 `mismatch`；`--ports` 的 `tolerance` 不应放大到掩盖接错。
 
 ## 让图面自己适配（推荐）
 
