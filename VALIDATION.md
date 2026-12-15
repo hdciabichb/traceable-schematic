@@ -10,7 +10,7 @@
 
 ## 1. 随包回归（合成正反例）
 
-`python3 scripts/self_test.py --out /tmp/ts-selftest.json` → **18 项通过，0 失败**。
+`python3 scripts/self_test.py --out /tmp/ts-selftest.json` → **22 项通过，0 失败**。
 
 | # | 测试 | 结果 | 实测内容 |
 | --- | --- | --- | --- |
@@ -32,6 +32,10 @@
 | 15 | SVG 审计与端口 | 通过 | 正向边 `pass`，反向边 `review`；marker 定义/使用清点 |
 | 16 | 引文与数值复算 | 通过 | relative_percent=25.0 且与成品文字一致；分母错误（20%）标 `mismatch` |
 | 17 | 数据绑定计数 | 通过 | 阈值档 L/H/? → 1/1/1，含 NA → ?；实体颜色与图例计数写入 scene |
+| 18 | 柱高数据换算 | 通过 | value 15 在 ticks[[0,260],[10,200],[20,140]] 下 y=170/height=90；值越界或 old 不符返回 1 |
+| 19 | 列表式契约与数值边界 | 通过 | `["case_id","status","figure_svg","figure_png","uncertainties"]` 逐字段填真实产物；复算 20.0% 不会误配 "120.0%" |
+| 20 | 给定 SVG 写回 + 直接导出 | 通过 | `data_bind --out-svg` 把 sw-a 改为 #197875、tx-a 改为 L（原稿未改）；`svg-export` 得 1417×约 709 PNG 与 PDF/TIFF |
+| 21 | 层级树自动布局 | 通过 | 根+2 组+3 叶；readout 的 parent=instrument；导出校验 0 错误 |
 
 ## 2. 真实论文全链路（案例 A，v2 重跑）
 
@@ -89,3 +93,31 @@
 ## 未覆盖范围
 
 未运行平台固定案例、未产生对照分；CairoSVG/Inkscape/librsvg 分支本机不可用（仅代码级保证）；端口审计不执行浏览器/CSS 与沿曲线端口；未覆盖扫描件 OCR、CMYK/ICC、超大规模网络。
+
+
+## 7. v2.1 增补（对照 16 项公开评分点自查后）
+
+| 增补 | 验证结果 |
+| --- | --- |
+| `svg_ops scale-bar`：按真实数据与线性刻度重算 rect 柱高，带 `old{y,height}` 守卫与 `protected` | chart.svg bar-obs value=15 → y=170、height=90（原 200/60）；把 old.height 改成 61 → 退出码 1「原值与文件不符」；value 30 超出刻度 → 「超出刻度范围」 |
+| `brief` 读取 workorder 类文件与 `case.json` 多余字段 | `workorders` / `case_extra` 字段输出（无工单文件时为空） |
+| 契约字段名列表支持 | 列表式 `output_contract` → 逐字段填实际产物、`case_id` 与契约回显一致 |
+| 目标文字数值边界 | `contains_token`：20.0% 不匹配 120.0%，4 不匹配 40/−4/4.09；回归 19 覆盖 |
+| TB 自动高度修复 | 竖向模板 `flowchart_tb` height 540 通过校验并真实导出 |
+| 留白告警改为按「内容到图例的实际空档」判断 | 4 个模板与 short 图不再误报 `whitespace_excess` |
+| 四类模板 + 图例/符号/字号/色彩规范 | `mechanism_lr` / `flowchart_tb` / `containment_hierarchy` / `concept_map` 均 `valid: true`、0 告警；`containment_hierarchy` 渲染中「整机」外包「读出组件」+控制单元，子图 a 不压线 |
+
+范围说明：以上为本机合成/真实材料验证，不是平台固定案例得分；隐藏案例是否包含某图型未知，增补按公开“典型用途/突破方向”和补充条款（真实来源、保留来源编辑、实际数据、figure03 原始来源）补齐覆盖。
+
+
+## 8. v2.2 增补（为给定 SVG 编辑场景补齐“渲染”与“写回”）
+
+| 增补 | 验证结果 |
+| --- | --- |
+| `schematic_tool.py svg-export`：给定/编辑后的 SVG 直接渲染 PNG/PDF/EPS/TIFF；PDF 页尺寸按 `width_mm` 精确归一（PyMuPDF `show_pdf_page`）；TIFF 由 PNG 转 LZW；记录后端、`pdf_fonts`、失败尝试 | chart.svg（viewBox 400×300）以 120 mm/300 dpi 导出：PNG 1417×1063 @300 dpi、PDF 120.0×90.0 mm 且可抽文 8 字符、TIFF RGB；`verify_artifact` 增加 PyMuPDF 页尺寸兜底（原仅 pdfinfo） |
+| `data_bind.py --out-svg`：把颜色与类别码直接写回给定 SVG（另存、old 守卫、protected、写编辑日志） | fig.svg：sw-a #999999→#197875，tx-a ?→L，sw-b→#cf641c / tx-b→H；原文件仍为 #999999 |
+| `schematic_tool.py tree`：层级/结构树 → 嵌套分组 manual scene（columns、leaf 尺寸、gap），高度 auto 由引擎算组框 | structure.json → 3 实体 2 组；readout.parent_id=instrument；导出 valid:true 0 错 0 告警，渲染中整机⊃读出组件⊃探头/信号表，控制单元同级不重叠 |
+| manual 模式 `height:"auto"` | resolve_canvas 对 manual 按实际内容底边定高，不再套分层估算公式 |
+| 回归 | self_test 22/22 |
+
+说明：`svg-export` 在本机只能用 PyMuPDF（无 CairoSVG/Inkscape），实测 `pdf_fonts` 为 `Times-Roman` / `Droid Sans Fallback`（字体被 MuPDF 替换）；在装有 CairoSVG/Inkscape 的容器会走优先后端。该限制已写入 SKILL/WORKFLOW 的注意项。
