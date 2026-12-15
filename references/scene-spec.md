@@ -208,6 +208,9 @@ SVG 的 `<metadata id="source-map">` 保存规范哈希及来源映射；它不�
 
 ## 8. 命令
 
+> v2.0 新增的四个工具（`brief`、`svg_ops.py`、`data_bind.py`、`evidence_tool.py`）输入输出见 `WORKFLOW.md`；本节只列 scene 链路。
+
+
 在 Skill 目录运行；路径均替换为实际任务路径。
 
 ```bash
