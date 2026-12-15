@@ -1,0 +1,131 @@
+{
+  "schema_version": "1.0",
+  "sources": [
+    {
+      "id": "T1",
+      "path": "template_material.txt",
+      "kind": "synthetic_template",
+      "citation": "assets/templates/template_material.txt（合成示例）"
+    }
+  ],
+  "evidence": [
+    {
+      "id": "TE1",
+      "source_id": "T1",
+      "locator": "第3行",
+      "quote": "配体结合并激活受体；受体磷酸化激酶；激酶抑制效应蛋白。"
+    },
+    {
+      "id": "TE2",
+      "source_id": "T1",
+      "locator": "第4行",
+      "quote": "样本经前处理后分两支检测（条件 A 与条件 B），两支汇总分析。"
+    },
+    {
+      "id": "TE3",
+      "source_id": "T1",
+      "locator": "第5行",
+      "quote": "探头与信号表构成读出组件，整机包含读出组件与控制单元。"
+    },
+    {
+      "id": "TE4",
+      "source_id": "T1",
+      "locator": "第6行",
+      "quote": "候选分子结合靶点蛋白；靶点蛋白与下游通路关联；下游通路对表型的作用方向尚无定论。"
+    }
+  ],
+  "canvas": {
+    "width": 1000,
+    "height": "auto",
+    "background": "#FFFFFF",
+    "font_family": "Arial, DejaVu Sans, Noto Sans CJK SC, sans-serif",
+    "font_size": 17
+  },
+  "layout": {
+    "mode": "layered",
+    "direction": "LR",
+    "margin": 60,
+    "node_gap": 44
+  },
+  "export": {
+    "width_mm": 180,
+    "dpi": 600,
+    "color_mode": "RGB"
+  },
+  "title": "示例模板：概念关系（结合/关联/不确定方向）",
+  "entities": [
+    {
+      "id": "drug",
+      "label": "候选分子",
+      "kind": "stimulus",
+      "layer": 0,
+      "evidence_ids": [
+        "TE4"
+      ]
+    },
+    {
+      "id": "target",
+      "label": "靶点蛋白",
+      "kind": "protein",
+      "layer": 1,
+      "evidence_ids": [
+        "TE4"
+      ]
+    },
+    {
+      "id": "pathway",
+      "label": "下游通路",
+      "kind": "process",
+      "layer": 2,
+      "evidence_ids": [
+        "TE4"
+      ]
+    },
+    {
+      "id": "phenotype",
+      "label": "表型",
+      "kind": "outcome",
+      "layer": 3,
+      "evidence_ids": [
+        "TE4"
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "id": "C1",
+      "source": "drug",
+      "target": "target",
+      "type": "binds",
+      "status": "supported",
+      "evidence_ids": [
+        "TE4"
+      ]
+    },
+    {
+      "id": "C2",
+      "source": "target",
+      "target": "pathway",
+      "type": "associated_with",
+      "status": "supported",
+      "evidence_ids": [
+        "TE4"
+      ]
+    },
+    {
+      "id": "C3",
+      "source": "pathway",
+      "target": "phenotype",
+      "type": "activates",
+      "status": "uncertain",
+      "uncertainty": "材料写“作用方向尚无定论”，此处仅按排列顺序示意，方向未定。",
+      "evidence_ids": [
+        "TE4"
+      ]
+    }
+  ],
+  "legend": {
+    "show": true,
+    "title": "图例"
+  }
+}
