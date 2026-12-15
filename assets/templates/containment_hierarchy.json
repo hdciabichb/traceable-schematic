@@ -1,0 +1,124 @@
+{
+  "schema_version": "1.0",
+  "sources": [
+    {
+      "id": "T1",
+      "path": "template_material.txt",
+      "kind": "synthetic_template",
+      "citation": "assets/templates/template_material.txt（合成示例）"
+    }
+  ],
+  "evidence": [
+    {
+      "id": "TE1",
+      "source_id": "T1",
+      "locator": "第3行",
+      "quote": "配体结合并激活受体；受体磷酸化激酶；激酶抑制效应蛋白。"
+    },
+    {
+      "id": "TE2",
+      "source_id": "T1",
+      "locator": "第4行",
+      "quote": "样本经前处理后分两支检测（条件 A 与条件 B），两支汇总分析。"
+    },
+    {
+      "id": "TE3",
+      "source_id": "T1",
+      "locator": "第5行",
+      "quote": "探头与信号表构成读出组件，整机包含读出组件与控制单元。"
+    },
+    {
+      "id": "TE4",
+      "source_id": "T1",
+      "locator": "第6行",
+      "quote": "候选分子结合靶点蛋白；靶点蛋白与下游通路关联；下游通路对表型的作用方向尚无定论。"
+    }
+  ],
+  "canvas": {
+    "width": 900,
+    "height": "auto",
+    "background": "#FFFFFF",
+    "font_family": "Arial, DejaVu Sans, Noto Sans CJK SC, sans-serif",
+    "font_size": 17
+  },
+  "layout": {
+    "mode": "manual",
+    "margin": 60
+  },
+  "export": {
+    "width_mm": 180,
+    "dpi": 600,
+    "color_mode": "RGB"
+  },
+  "title": "示例模板：结构/层级（嵌套包含）",
+  "entities": [
+    {
+      "id": "probe",
+      "label": "探头",
+      "kind": "protein",
+      "x": 120,
+      "y": 220,
+      "evidence_ids": [
+        "TE3"
+      ]
+    },
+    {
+      "id": "meter",
+      "label": "信号表",
+      "kind": "process",
+      "x": 420,
+      "y": 220,
+      "evidence_ids": [
+        "TE3"
+      ]
+    },
+    {
+      "id": "control",
+      "label": "控制单元",
+      "kind": "process",
+      "x": 420,
+      "y": 400,
+      "evidence_ids": [
+        "TE3"
+      ]
+    }
+  ],
+  "relations": [],
+  "groups": [
+    {
+      "id": "readout",
+      "label": "读出组件",
+      "member_ids": [
+        "probe",
+        "meter"
+      ],
+      "evidence_ids": [
+        "TE3"
+      ],
+      "parent_id": "instrument"
+    },
+    {
+      "id": "instrument",
+      "label": "整机",
+      "member_ids": [
+        "control"
+      ],
+      "evidence_ids": [
+        "TE3"
+      ]
+    }
+  ],
+  "annotations": [
+    {
+      "id": "panel_a",
+      "text": "a",
+      "position": "panel",
+      "group_id": "instrument",
+      "font_size": 22
+    }
+  ],
+  "legend": {
+    "show": true,
+    "title": "图例"
+  }
+}
