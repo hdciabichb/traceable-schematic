@@ -10,13 +10,13 @@
 
 - `SKILL.md`：触发条件、任务形态路由与 Harbor 执行约定（先读它）。
 - `WORKFLOW.md`：每个工具/配方的输入输出与失败条件（含 JSON 示例）。
-- `scripts/schematic_tool.py`：brief（清点+PDF 定位）、preflight、validate、export、diff、finalize。
-- `scripts/svg_ops.py`：`edit`（按 id 带原值守卫的局部编辑）、`audit`（id/文本/连接器/marker 清点 + `--ports` 端口实测）。
+- `scripts/schematic_tool.py`：brief（清点+PDF 定位+workorder）、preflight、validate、export、**svg-export（给定 SVG 真实导出）**、**tree（层级树→scene）**、diff、finalize。
+- `scripts/svg_ops.py`：`edit`（按 id 带原值守卫的局部编辑）、`scale-bar`（按真实数据与线性刻度重算柱高）、`audit`（id/文本/连接器/marker 清点 + `--ports` 端口实测）。
 - `scripts/data_bind.py`：数据表 → 实体颜色/类别码/计数图例（阈值档或类别）。
 - `scripts/evidence_tool.py`：引文（PDF 页码/CSV 行）核对、比较数值复算、与成品文字比对。
-- `scripts/self_test.py`：18 项合成正反例回归。
-- `references/`：scene-spec、scientific-review、environment-export、evaluation-related-work。
-- `assets/`：合成示例场景/材料/数据表/claims、配色/关系样式/期刊预设。
+- `scripts/self_test.py`：22 项合成正反例回归。
+- `references/`：scene-spec、**style-guide（符号/图例/字号/色彩规范）**、scientific-review、environment-export、evaluation-related-work。
+- `assets/`：合成示例场景/材料/数据表/claims、**`templates/` 四类起步模板（机制/流程/层级/概念，带合成材料并通过校验）**、配色/关系样式/期刊预设。
 
 ## 快速开始
 
@@ -84,6 +84,12 @@ python3 scripts/evidence_tool.py work/claims.json --svg output/figure.svg --out 
 
 # 5) 箭头/抑制符端口实测（与节点锚点距离）
 python3 scripts/svg_ops.py audit output/figure.svg --ports work/ports.json --out output/ports_report.json
+
+# 6) 给定 SVG 编辑/写回后，直接出真实预览（PDF 页尺寸按 width_mm 归一）
+python3 scripts/schematic_tool.py svg-export --svg revised.svg --out-dir output --basename figure --width-mm 180 --dpi 300 --formats svg,png,pdf
+
+# 7) 结构/层级树 → 自动嵌套分组 scene
+python3 scripts/schematic_tool.py tree --spec work/structure.json --out work/scene.json
 ```
 
 JSON 结构与判据见 `WORKFLOW.md`。要点：编辑 `old` 必须与文件一致、`protected` 对象不得变；`data_bind` 遇未知类别/单位不符会停机；`evidence_tool` 的 `page` 是 PDF 物理页，分母写错或图字不符会标 `mismatch`；`--ports` 的 `tolerance` 不应放大到掩盖接错。
