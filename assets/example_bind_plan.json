@@ -1,0 +1,15 @@
+{
+  "table": "example_readings.csv",
+  "where": {"condition": "room"},
+  "key": "id",
+  "value": "value",
+  "unit_column": "unit",
+  "unit": "mV",
+  "basis": "合成示例材料：仅演示阈值分档与计数规则，不是真实测量",
+  "bands": [
+    {"below": 5, "code": "L", "color": "#197875", "label": "低"},
+    {"code": "H", "color": "#cf641c", "label": "高"}
+  ],
+  "missing": {"tokens": ["NA", ""], "code": "?", "color": "#adb2bc", "label": "未报告"},
+  "targets": {"L": ["L"], "R": ["R"], "A": ["A"], "K": ["K"], "E": ["E"]}
+}
