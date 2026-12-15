@@ -399,6 +399,135 @@ def main():
 
         record("17_data_binding_counts", data_binding)
 
+        def scale_bar_data():
+            svg = work / "bars.svg"
+            svg.write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="400" height="300">\n'
+                '  <line id="axis" x1="40" y1="260" x2="360" y2="260" stroke="#000"/>\n'
+                '  <rect id="bar-ref" x="80" y="160" width="40" height="100" fill="#0072B2"/>\n'
+                '  <rect id="bar-obs" x="160" y="200" width="40" height="60" fill="#D55E00"/>\n'
+                '</svg>\n', encoding="utf-8")
+            plan = work / "bar_plan.json"
+            plan.write_text(json.dumps({"protected": ["axis", "bar-ref"],
+                                        "edits": [{"id": "bar-obs", "value": 15, "ticks": [[0, 260], [10, 200], [20, 140]],
+                                                   "baseline": 260, "old": {"y": "200", "height": "60"}, "source": "synthetic"}]},
+                                       ensure_ascii=False), encoding="utf-8")
+            out = work / "bars_revised.svg"
+            log = work / "bar_log.json"
+            run_cli(["svg_ops.py", "scale-bar", svg, plan, out, "--log", log], work)
+            entry = load_json(log)["changes"][0]
+            assert entry["new"] == {"y": "170", "height": "90"}, entry["new"]
+            bad = work / "bar_plan_bad.json"
+            bad.write_text(json.dumps({"edits": [{"id": "bar-obs", "value": 30, "ticks": [[0, 260], [10, 200]],
+                                                  "baseline": 260, "old": {"y": "200", "height": "60"}}]}), encoding="utf-8")
+            completed = subprocess.run([sys.executable, str(TOOL.parent / "svg_ops.py"), "scale-bar", str(svg), str(bad),
+                                        str(work / "bar_bad.svg"), "--log", str(work / "bar_bad_log.json")],
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+            assert completed.returncode == 1 and ("超出刻度范围" in completed.stdout or "原值与文件不符" in completed.stdout)
+            return {"y": entry["new"]["y"], "height": entry["new"]["height"]}
+
+        record("18_scale_bar_from_data", scale_bar_data)
+
+        def list_contract_and_numeric_boundary():
+            case = {"case_id": "SYNTHETIC-LIST", "output_contract": ["case_id", "status", "figure_svg", "figure_png", "uncertainties"]}
+            path = work / "list_case.json"
+            path.write_text(json.dumps(case, ensure_ascii=False), encoding="utf-8")
+            out_dir = work / "list_out"
+            shutil.copytree(first, out_dir)
+            run_cli(["finalize", "--case", path, "--out-dir", out_dir, "--basename", "figure"], work)
+            result = load_json(out_dir / "result.json")
+            assert result["case_id"] == "SYNTHETIC-LIST" and result["figure_svg"] == "figure.svg"
+            assert result["figure_png"] == "figure.png" and isinstance(result["uncertainties"], list)
+            assert result["output_contract"] == case["output_contract"] and result["status"] in {"success", "partial", "complete", "complete_with_uncertainties"}
+            # numeric boundary: 20.0% must not match inside 120.0%
+            svg = work / "num_target.svg"
+            svg.write_text('<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60" viewBox="0 0 200 60">\n  <text id="stat-1" x="100" y="30" font-size="14" text-anchor="middle">120.0%</text>\n</svg>\n', encoding="utf-8")
+            claims = work / "num_claims.json"
+            claims.write_text(json.dumps({"claims": [{"id": "N1", "claim": "boundary", "source": {"file": "signal.csv", "quote": "observed,15,mV"},
+                                                      "calculation": {"operation": "relative_percent",
+                                                                      "value": {"file": "signal.csv", "record": 2, "column": "response", "unit": "mV", "unit_column": "unit"},
+                                                                      "reference": {"file": "signal.csv", "record": 1, "column": "response", "unit": "mV", "unit_column": "unit"},
+                                                                      "places": 1, "label_template": "{value}%"},
+                                                      "target": {"svg_id": "stat-1"}}]}, ensure_ascii=False), encoding="utf-8")
+            (work / "signal.csv").write_text("group,response,unit\nreference,10,mV\nobserved,12,mV\n", encoding="utf-8")
+            out = work / "num_report.json"
+            run_cli(["evidence_tool.py", claims, "--svg", svg, "--out", out], work, expected=(0,))
+            report = load_json(out)
+            target_check = [c for c in report["results"][0]["checks"] if c["check"] == "target"][0]
+            assert target_check["status"] == "mismatch", target_check  # "20.0%" must not match inside "120.0%"
+            assert report["results"][0]["calculation"]["display"] == "20.0%"
+            return {"list_contract": "filled", "numeric_boundary": "20.0% did not match 120.0%"}
+
+        record("19_list_contract_and_numeric_boundary", list_contract_and_numeric_boundary)
+
+        def svg_export_and_inplace_bind():
+            fig = work / "given_fig.svg"
+            fig.write_text(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 300" width="600" height="300">\n'
+                '  <rect id="bg" x="0" y="0" width="600" height="300" fill="#FFFFFF"/>\n'
+                '  <rect id="sw-a" x="80" y="60" width="120" height="80" fill="#999999"/>\n'
+                '  <text id="tx-a" x="140" y="105" font-size="20" text-anchor="middle">?</text>\n'
+                '  <rect id="sw-b" x="360" y="60" width="120" height="80" fill="#999999"/>\n'
+                '  <text id="tx-b" x="420" y="105" font-size="20" text-anchor="middle">?</text>\n'
+                '</svg>\n', encoding="utf-8")
+            (work / "bind_r.csv").write_text("id,condition,value,unit\nA,room,3.2,mV\nB,room,7.4,mV\n", encoding="utf-8")
+            plan = work / "bind_svg_plan.json"
+            plan.write_text(json.dumps({
+                "table": "bind_r.csv", "where": {"condition": "room"}, "key": "id", "value": "value",
+                "unit_column": "unit", "unit": "mV", "basis": "synthetic",
+                "bands": [{"below": 5, "code": "L", "color": "#197875", "label": "low"},
+                          {"code": "H", "color": "#cf641c", "label": "high"}],
+                "targets": {"A": [{"swatch": "sw-a", "text": "tx-a"}], "B": [{"swatch": "sw-b", "text": "tx-b"}]},
+            }, ensure_ascii=False), encoding="utf-8")
+            updated = work / "given_fig_updated.svg"
+            report_path = work / "bind_svg_report.json"
+            run_cli(["data_bind.py", plan, "--svg", fig, "--out-svg", updated, "--out", report_path], work)
+            text = updated.read_text(encoding="utf-8")
+            assert 'id="sw-a"' in text and "#197875" in text and ">L<" in text
+            assert "#999999" in fig.read_text(encoding="utf-8")  # original untouched
+            out_dir = work / "svg_export"
+            run_cli(["svg-export", "--svg", updated, "--out-dir", out_dir, "--basename", "given_fig",
+                     "--width-mm", 120, "--dpi", 300, "--formats", "png,pdf,tiff"], work)
+            manifest = load_json(out_dir / "given_fig.manifest.json")
+            assert manifest["status"] == "rendered", manifest.get("export_failures")
+            pixel = manifest["export_parameters"]["pixel"]
+            assert pixel[0] == 1417 and abs(pixel[1] - 708.5) <= 1, pixel
+            pdf = (out_dir / "given_fig.pdf").read_bytes()
+            assert pdf.startswith(b"%PDF-")
+            return {"svg_edit_count": load_json(report_path)["svg_edit_count"], "pixel": pixel}
+
+        record("20_svg_export_and_inplace_data_bind", svg_export_and_inplace_bind)
+
+        def tree_layout():
+            (work / "tree_material.txt").write_text("Instrument contains readout and control.\n", encoding="utf-8")
+            spec = work / "tree.json"
+            spec.write_text(json.dumps({
+                "title": "Synthetic tree", "columns": 2, "leaf_width": 150, "leaf_height": 60,
+                "sources": [{"id": "S1", "path": "tree_material.txt", "kind": "synthetic"}],
+                "evidence": [{"id": "E1", "source_id": "S1", "locator": "line 1",
+                              "quote": "Instrument contains readout and control."}],
+                "root": {"id": "instrument", "label": "Instrument", "evidence_ids": ["E1"], "members": [
+                    {"id": "readout", "label": "Readout", "evidence_ids": ["E1"], "members": [
+                        {"id": "probe", "label": "Probe", "evidence_ids": ["E1"]},
+                        {"id": "meter", "label": "Meter", "evidence_ids": ["E1"]}]},
+                    {"id": "control", "label": "Control", "evidence_ids": ["E1"]}]},
+            }, ensure_ascii=False), encoding="utf-8")
+            scene = work / "tree_scene.json"
+            run_cli(["tree", "--spec", spec, "--out", scene], work)
+            data = load_json(scene)
+            assert len(data["entities"]) == 3 and len(data["groups"]) == 2
+            parents = {g["id"]: g.get("parent_id") for g in data["groups"]}
+            assert parents["readout"] == "instrument"
+            out_dir = work / "tree_out"
+            run_cli(["export", "--spec", scene, "--out-dir", out_dir, "--basename", "tree", "--formats", "svg,png,pdf"], work)
+            audit = load_json(out_dir / "tree.validation.json")
+            assert audit["valid"] and not audit["errors"], audit["errors"]
+            return {"entities": 3, "groups": 2, "nested": "readout<instrument"}
+
+        record("21_tree_auto_layout", tree_layout)
+
     report = {
         "schema_version": "1.0",
         "scope": "bundled synthetic example; not a platform benchmark or scientific validation",
