@@ -167,6 +167,34 @@ def compute(calculation, root):
     }
 
 
+def contains_token(haystack, needle):
+    """Substring match that respects numeric boundaries for numeric needles.
+
+    "20.0%" must not be found inside "120.0%", and "4" must not be found inside
+    "40", "-4" or "4.09".
+    """
+    n = norm(needle)
+    h = norm(haystack)
+    if not n:
+        return False
+    numeric_start = n[0].isdigit() or n[0] in ".-\u2212"
+    numeric_end = n[-1].isdigit() or n[-1] == "%"
+    if not (numeric_start or numeric_end):
+        return n in h
+    start = 0
+    while True:
+        index = h.find(n, start)
+        if index < 0:
+            return False
+        before = h[index - 1] if index > 0 else ""
+        after = h[index + len(n)] if index + len(n) < len(h) else ""
+        ok_before = not numeric_start or not (bool(before) and (before.isdigit() or before in ".-\u2212"))
+        ok_after = not numeric_end or not (bool(after) and (after.isdigit() or after in ".-"))
+        if ok_before and ok_after:
+            return True
+        start = index + 1
+
+
 def svg_text_by_id(svg_path, element_id=None):
     tree = ET.parse(str(svg_path))
     root = tree.getroot()
@@ -253,7 +281,7 @@ def check_claim(claim, root, context):
             result["checks"].append({"check": "target", "status": "target_missing", "detail": "未找到目标对象或未提供最终文件"})
         elif needle is None:
             result["checks"].append({"check": "target", "status": "needs_expectation", "detail": "未提供计算或 target.text，无法比对显示值"})
-        elif norm(needle) in norm(" ".join(texts)):
+        elif contains_token(" ".join(texts), needle):
             result["checks"].append({"check": "target", "status": "verified", "observed": norm(" ".join(texts))[:120]})
         else:
             result["checks"].append({"check": "target", "status": "mismatch", "expected": needle, "observed": norm(" ".join(texts))[:120]})
